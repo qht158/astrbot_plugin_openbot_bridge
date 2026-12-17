@@ -1,0 +1,33 @@
+name: astrbot_plugin_openbot_bridge
+display_name: OpenBot Bridge
+short_desc: 把 AstrBot 的消息转给本机 OpenBot 智能体，并把回答转回 IM 平台。
+desc: |
+  OpenBot 与 AstrBot 双向桥接。
+  1. 用户在 AstrBot 已接入的 IM 平台（QQ、微信、Telegram、WebChat 等）发消息，插件把消息送到本机 OpenBot 的智能体。
+  2. 智能体的回答由插件取回并发送回原来的会话，长文本自动分段（代码块不会被拦腰截断）。
+  3. 支持 @名字 路由，决定交给哪个智能体；重名时提示写全名，不乱发。
+  4. 默认只有 AstrBot 管理员能用；也可用发送者 ID / 会话 UMO 白名单放行。
+  5. 智能体等人审批或回答问题时，会提醒你到 OpenBot 处理；同一任务有新待办会再次提醒。
+  6. 任务会落盘并可恢复：插件重载/重启后，未完成的投递继续等结果；/ask tasks、/ask last、/ask cancel 可查看和停止。
+  7. 智能体想事后主动推送消息时，用 astrbot_push.ps1 或 POST /v1/im/send 把内容发到对应会话。
+  前置条件：在 OpenBot 里给目标智能体打开 Settings > Permissions > Local scripts。
+help: |
+  用法：
+  /ask <问题>            交给默认智能体（未配置时自动选唯一可用智能体）
+  /ask @AgentB <问题>      指定智能体（@名字，支持中文名）
+  /ask all <问题>        问所有已开启 Local scripts 的智能体（仅管理员，默认最多 3 个）
+  /ask tasks             查看本会话任务列表（含短号与进度）
+  /ask last              查看最近一次任务与回答摘要
+  /ask cancel [编号]     停止任务；/ask cancel all 停止本会话全部
+  /ask diag              诊断：连接、任务、回调、最近审计
+  /ask status            查看 OpenBot 连接状态和可用智能体
+  /ask umo               查看当前会话 UMO（主动推送时要用）
+  权限：默认仅管理员可用；可在插件配置里放开或加白名单。
+version: 1.7.1
+author: qht158
+repo: https://github.com/qht158/astrbot_plugin_openbot_bridge
+astrbot_version: ">=4.27,<5"
+tags:
+  - OpenBot
+  - 桥接
+  - 转发

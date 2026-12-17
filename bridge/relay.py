@@ -1,0 +1,720 @@
+"""relay 投递模式：私信唤醒宿主主代理，让她用自己的口吻把结果告诉用户。
+
+和 direct（插件直接把文字丢到会话）的区别：
+
+* 用户看到的是「宿主主代理」说的话，不是插件拼接的转发格式；
+* 她自己判断该不该打扰用户（不值得就说 `[NO_REPLY]`，一个字节都不发）；
+* 需要附图/语音时，她可以用宿主的 send_message_to_user 工具发本地文件。
+
+实现要点（都是踩过的坑）：
+
+1. 不走事件队列。宿主的伙伴插件会拦截队列里的私有消息，唤醒事件一旦进队列就会被
+   当成「用户来了新消息」处理，可能抢走一轮对话。这里直接构建 AgentWakeupEvent 并
+   调用 build_main_agent，绕开队列。
+2. 复用会话锁。relay 这一轮会写对话历史，必须和宿主主代理串行，否则她会在这轮写历史
+   时报 ConversationConflictError。拿锁用 asyncio.timeout + async with，保证一定释放。
+3. 不新建会话。当前 umo 没有对话就放弃（或退回直发），避免干扰伙伴插件的窗口初始化。
+4. 防递归。构建时把 openbot_* / transfer_to_* / helper_* 工具全部摘掉，避免主代理又被
+   桥接工具派活，形成互相唤醒。
+5. 所有 relay 指令只写进 req.prompt（当作「这一轮的输入」），绝不污染 system_prompt，
+   这样不会改变宿主主代理的人设和全局行为。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from dataclasses import dataclass
+from typing import Any, Awaitable, Callable, Iterable
+
+from astrbot.api import logger
+
+from .utils import (
+    PLUGIN_NAME,
+    bridge_log,
+    clamp_relay_max_chars,
+    clamp_relay_timeout,
+    normalize_delivery_mode,
+)
+
+# 主代理用来表示「这条不必打扰用户」的标记
+NO_REPLY_TOKEN = "[NO_REPLY]"
+
+# /v1/im/send 遇到会话忙时的后台排队上限（秒）
+RELAY_DEFER_MAX_SECONDS = 600.0
+
+# 探测会话锁是否被占用（秒），只为判断忙闲，不阻塞调用方
+RELAY_LOCK_PROBE_SECONDS = 0.05
+
+# 命中这些前缀的工具一律摘掉，防止 relay 唤醒又触发桥接递归
+RELAY_BLOCKED_TOOL_PREFIXES = ("openbot_", "transfer_to_", "helper_")
+
+# ----------------------------------------------------------------------
+# 宿主能力导入：老版本 AstrBot 缺少任一模块时，relay 自动降级为不可用
+# ----------------------------------------------------------------------
+try:  # pragma: no cover - 取决于宿主版本
+    from astrbot.core.astr_agent_runtime.main_agent.builder import build_main_agent
+except Exception:  # noqa: BLE001
+    build_main_agent = None  # type: ignore[assignment]
+
+try:  # pragma: no cover - 取决于宿主版本
+    from astrbot.core.astr_agent_runtime.main_agent.config import (
+        MainAgentBuildConfig,
+    )
+except Exception:  # noqa: BLE001
+    MainAgentBuildConfig = None  # type: ignore[assignment,misc]
+
+try:  # pragma: no cover - 取决于宿主版本
+    from astrbot.core.astr_agent_runtime.history import save_agent_history
+except Exception:  # noqa: BLE001
+    save_agent_history = None  # type: ignore[assignment]
+
+try:  # pragma: no cover - 取决于宿主版本
+    from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
+except Exception:  # noqa: BLE001
+    AgentWakeupEvent = None  # type: ignore[assignment,misc]
+
+try:  # pragma: no cover - 取决于宿主版本
+    from astrbot.core.platform.message_session import MessageSession
+except Exception:  # noqa: BLE001
+    MessageSession = None  # type: ignore[assignment,misc]
+
+try:  # pragma: no cover - 取决于宿主版本
+    from astrbot.core.provider.entities import ProviderRequest
+except Exception:  # noqa: BLE001
+    ProviderRequest = None  # type: ignore[assignment,misc]
+
+try:  # pragma: no cover - 取决于宿主版本
+    from astrbot.core.agent.tool import ToolSet
+except Exception:  # noqa: BLE001
+    ToolSet = None  # type: ignore[assignment,misc]
+
+try:  # pragma: no cover - 取决于宿主版本
+    from astrbot.core.utils.active_event_registry import active_event_registry
+except Exception:  # noqa: BLE001
+    active_event_registry = None  # type: ignore[assignment]
+
+try:  # pragma: no cover - 取决于宿主版本
+    from astrbot.core.utils.session_lock import (
+        session_lock_manager as _session_locks,
+    )
+except Exception:  # noqa: BLE001
+    _session_locks = None  # type: ignore[assignment]
+
+
+class RelayBusy(RuntimeError):
+    """会话长时间被占用，这次没拿到执行权。"""
+
+
+class RelayUnavailable(RuntimeError):
+    """宿主缺依赖，或当前会话不满足私信唤醒条件。"""
+
+
+@dataclass
+class RelayOutcome:
+    """一次 relay 的结果，供任务层与 HTTP 回调组装返回值。"""
+
+    ok: bool = False
+    deferred: bool = False
+    fallback: bool = False
+    sent: bool = False
+    silent: bool = False
+    characters: int = 0
+    error: str = ""
+    mode: str = "relay"
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "ok": self.ok,
+            "deferred": self.deferred,
+            "fallback": self.fallback,
+            "sent": self.sent,
+            "silent": self.silent,
+            "chars": self.characters,
+            "error": self.error,
+            "mode": self.mode,
+        }
+
+
+# ----------------------------------------------------------------------
+# 纯函数：截断、判定、提示词、历史解析（方便单测，不碰宿主）
+# ----------------------------------------------------------------------
+def truncate_relay_text(text: str, max_chars: int) -> str:
+    """按上限截断报告正文，超长时补一句总字数提示。"""
+    body = str(text or "").strip()
+    limit = max(1, int(max_chars))
+    if len(body) <= limit:
+        return body
+    return f"{body[:limit].rstrip()}…（原文较长，已截断，共 {len(body)} 字）"
+
+
+def is_no_reply(text: str) -> bool:
+    """主代理选择静默（或干脆没说话）时为真。"""
+    body = str(text or "").strip()
+    if not body:
+        return True
+    return body.lower().startswith(NO_REPLY_TOKEN.lower())
+
+
+def is_blocked_relay_tool(name: str) -> bool:
+    """命中防递归前缀的工具名。"""
+    lowered = str(name or "").strip().lower()
+    return any(lowered.startswith(prefix) for prefix in RELAY_BLOCKED_TOOL_PREFIXES)
+
+
+def parse_history(conv: Any) -> list[dict[str, Any]]:
+    """把对话记录的 history 规整成消息列表（老版本是 JSON 字符串）。"""
+    raw = getattr(conv, "history", None)
+    if isinstance(raw, list):
+        return [item for item in raw if isinstance(item, dict)]
+    if isinstance(raw, str):
+        if not raw.strip():
+            return []
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            logger.warning("[openbot-bridge] relay 读取对话历史失败：JSON 解析错误")
+            return []
+        if isinstance(parsed, list):
+            return [item for item in parsed if isinstance(item, dict)]
+    return []
+
+
+def build_relay_prompt(
+    body: str,
+    *,
+    hint: str = "",
+    sender_name: str = "",
+    attachments: Iterable[str] = (),
+    max_chars: int = 4000,
+) -> str:
+    """拼出私信唤醒用的这一轮输入（只进 prompt，不进 system_prompt）。"""
+    text = truncate_relay_text(body, max_chars)
+    who = (
+        f"你的 OpenBot 伙伴「{sender_name}」"
+        if str(sender_name or "").strip()
+        else "你的 OpenBot 伙伴"
+    )
+    parts = [
+        "【OpenBot 伙伴私信 · 用户本人还没看到】",
+        f"{who}刚发来一条内部报告，这条内容还没有出现在你和用户的对话里。",
+        (
+            "请按你平时的说话方式处理：\n"
+            "- 值得让用户知道：直接输出你准备发给用户的话，系统会用你的身份发到当前会话；"
+            "不要写成「转发」「据伙伴说」这种口气。\n"
+            f"- 不必打扰用户（纯内部状态、用户已知、时机不合适）：只回复 {NO_REPLY_TOKEN}，"
+            "系统不会发出任何消息。\n"
+            "- 需要附本地图片 / 语音 / 文件时，用 send_message_to_user 工具发文件；"
+            "不要用它重发上面这段话。\n"
+            "- 不要向用户解释 OpenBot、桥接、私信这类内部机制。"
+        ),
+    ]
+    paths = [str(p) for p in (attachments or []) if str(p or "").strip()]
+    if paths:
+        parts.append(
+            "可附带的本地文件（需要就给用户发，不需要就不用管）：\n"
+            + "\n".join(f"- {path}" for path in paths)
+        )
+    tip = str(hint or "").strip()
+    if tip:
+        parts.append(f"补充提示：{tip}")
+    parts.append("报告内容：\n" + text)
+    return "\n\n".join(parts)
+
+
+# ----------------------------------------------------------------------
+# 调度器
+# ----------------------------------------------------------------------
+class RelayDispatcher:
+    """把一条后台结果交给宿主主代理，让她自己决定怎么告诉用户。"""
+
+    def __init__(
+        self,
+        plugin: Any,
+        cfg: Callable[[str, str, Any], Any],
+    ) -> None:
+        self.plugin = plugin
+        self._cfg = cfg
+        self._deferred: set[asyncio.Task[Any]] = set()
+        # 正在私信转述的会话，防止 relay 内部再触发 relay 形成刷屏
+        self._active: set[str] = set()
+
+    # ---------------- 配置与可用性 ----------------
+    def max_chars(self) -> int:
+        return clamp_relay_max_chars(
+            self._cfg("subagent", "relay_max_chars", 4000)
+        )
+
+    def timeout_seconds(self) -> float:
+        return clamp_relay_timeout(
+            self._cfg("subagent", "relay_timeout_seconds", 120)
+        )
+
+    def fallback_enabled(self) -> bool:
+        return bool(self._cfg("subagent", "relay_fallback_to_direct", True))
+
+    def default_hint(self) -> str:
+        return str(self._cfg("subagent", "relay_hint", "") or "").strip()
+
+    @staticmethod
+    def available() -> bool:
+        """宿主是否具备私信唤醒所需的全部能力。"""
+        return all(
+            item is not None
+            for item in (
+                build_main_agent,
+                MainAgentBuildConfig,
+                save_agent_history,
+                AgentWakeupEvent,
+                MessageSession,
+                ProviderRequest,
+                ToolSet,
+            )
+        )
+
+    # ---------------- 对外入口 ----------------
+    async def relay(
+        self,
+        umo: str,
+        text: str,
+        *,
+        hint: str = "",
+        sender_name: str = "",
+        attachments: Iterable[str] = (),
+        defer_if_busy: bool = False,
+        deliver_direct: Callable[[str], Awaitable[bool]] | None = None,
+    ) -> RelayOutcome:
+        """私信唤醒主代理转述 text。
+
+        Args:
+            umo: 目标会话（也必须是主代理当前对话所在会话）。
+            text: 要转述的报告正文。
+            hint: 额外提示，拼进这一轮输入。
+            sender_name: 报告来源的伙伴名字。
+            attachments: 可让她附带给用户的本地文件。
+            defer_if_busy: 会话忙时转后台排队（HTTP 回调专用，立即返回）。
+            deliver_direct: relay 失败时的直发回调（返回是否发出）。
+
+        Returns:
+            统一结果对象；从不抛异常（取消除外）。
+        """
+        umo = str(umo or "").strip()
+        body = str(text or "").strip()
+        files = [str(p) for p in (attachments or []) if str(p or "").strip()]
+        if not umo or not body:
+            return RelayOutcome(error="umo 或内容为空")
+
+        if not self.available():
+            return await self._fallback(deliver_direct, body, "宿主缺少 relay 依赖（版本较旧）")
+
+        if umo in self._active:
+            # 同一会话正在转述中，不重复唤醒（也不再直发，避免撞车）
+            bridge_log("warning", "relay re-entry skipped", umo=umo)
+            return RelayOutcome(ok=False, error="该会话正在私信转述中，跳过重复唤醒")
+
+        if defer_if_busy and await self._is_busy(umo):
+            self._spawn_deferred(
+                umo, body, hint, sender_name, files, deliver_direct
+            )
+            bridge_log("info", "relay deferred", umo=umo)
+            return RelayOutcome(ok=True, deferred=True)
+
+        try:
+            return await self._run_locked(
+                umo,
+                body,
+                hint,
+                sender_name,
+                files,
+                self.timeout_seconds(),
+            )
+        except RelayBusy as exc:
+            return await self._fallback(deliver_direct, body, str(exc))
+        except RelayUnavailable as exc:
+            return await self._fallback(deliver_direct, body, str(exc))
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            bridge_log(
+                "warning",
+                "relay turn failed",
+                umo=umo,
+                error=f"{type(exc).__name__}: {exc}",
+            )
+            return await self._fallback(
+                deliver_direct, body, f"{type(exc).__name__}: {exc}"
+            )
+
+    # ---------------- 会话锁 ----------------
+    async def _is_busy(self, umo: str) -> bool:
+        """探测会话锁是否被占用；只为判断忙闲，绝不等待。"""
+        if _session_locks is None:
+            return False
+        try:
+            async with asyncio.timeout(RELAY_LOCK_PROBE_SECONDS) as timer:
+                async with _session_locks.acquire_lock(umo):
+                    timer.reschedule(None)
+                    return False
+        except TimeoutError:
+            return True
+        except Exception as exc:  # noqa: BLE001
+            bridge_log("warning", "session lock probe failed", umo=umo, error=str(exc))
+            return False
+
+    async def _run_locked(
+        self,
+        umo: str,
+        body: str,
+        hint: str,
+        sender_name: str,
+        attachments: list[str],
+        wait_seconds: float,
+    ) -> RelayOutcome:
+        """在会话锁内跑一轮 relay；拿锁超时抛 RelayBusy。"""
+        if _session_locks is None:
+            return await self._relay_turn(umo, body, hint, sender_name, attachments)
+        try:
+            async with asyncio.timeout(wait_seconds) as timer:
+                async with _session_locks.acquire_lock(umo):
+                    timer.reschedule(None)
+                    return await self._relay_turn(
+                        umo, body, hint, sender_name, attachments
+                    )
+        except TimeoutError as exc:
+            raise RelayBusy(f"会话被占用超过 {int(wait_seconds)} 秒") from exc
+
+    def _spawn_deferred(
+        self,
+        umo: str,
+        body: str,
+        hint: str,
+        sender_name: str,
+        attachments: list[str],
+        deliver_direct: Callable[[str], Awaitable[bool]] | None,
+    ) -> None:
+        """会话忙：后台排队，最多等 RELAY_DEFER_MAX_SECONDS 秒。"""
+
+        async def _job() -> None:
+            outcome = RelayOutcome(ok=False, error="私信转述失败")
+            try:
+                outcome = await self._run_locked(
+                    umo,
+                    body,
+                    hint,
+                    sender_name,
+                    attachments,
+                    RELAY_DEFER_MAX_SECONDS,
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                outcome = RelayOutcome(
+                    ok=False, error=f"{type(exc).__name__}: {exc}"
+                )
+            if not outcome.ok:
+                await self._fallback(
+                    deliver_direct, body, outcome.error or "私信转述失败"
+                )
+            bridge_log(
+                "info",
+                "relay deferred done",
+                umo=umo,
+                ok=outcome.ok,
+                sent=outcome.sent,
+            )
+
+        spawn = getattr(getattr(self.plugin, "tasks", None), "spawn", None)
+        if callable(spawn):
+            spawn(_job(), label="relay-deferred")
+            return
+        task = asyncio.ensure_future(_job())
+        self._deferred.add(task)
+        task.add_done_callback(self._deferred.discard)
+
+    # ---------------- 直发兜底 ----------------
+    async def _fallback(
+        self,
+        deliver_direct: Callable[[str], Awaitable[bool]] | None,
+        body: str,
+        reason: str,
+    ) -> RelayOutcome:
+        """relay 不可用/失败时按配置退回直发。"""
+        if deliver_direct is None:
+            bridge_log("warning", "relay failed", reason=reason)
+            return RelayOutcome(ok=False, error=reason)
+        if not self.fallback_enabled():
+            bridge_log("warning", "relay failed, fallback disabled", reason=reason)
+            logger.warning(
+                "[openbot-bridge] 私信转述失败且未开启直发兜底，这条结果没有发出：%s",
+                reason,
+            )
+            return RelayOutcome(ok=False, error=reason)
+        try:
+            sent = bool(await deliver_direct(body))
+        except Exception as exc:  # noqa: BLE001
+            bridge_log("warning", "relay fallback failed", error=str(exc))
+            return RelayOutcome(
+                ok=False, fallback=True, error=f"{reason}；改直发也失败：{exc}"
+            )
+        bridge_log(
+            "warning",
+            "relay fell back to direct",
+            reason=reason,
+            sent=sent,
+        )
+        return RelayOutcome(
+            ok=sent, fallback=True, sent=sent, error=reason
+        )
+
+    # ---------------- 一轮 relay ----------------
+    async def _relay_turn(
+        self,
+        umo: str,
+        body: str,
+        hint: str,
+        sender_name: str,
+        attachments: list[str],
+    ) -> RelayOutcome:
+        context = getattr(self.plugin, "context", None)
+        conv_mgr = getattr(context, "conversation_manager", None)
+        if context is None or conv_mgr is None:
+            raise RelayUnavailable("宿主没有对话管理器")
+        if not self.available():
+            raise RelayUnavailable("宿主缺少 relay 依赖（版本较旧）")
+
+        cid = await self._current_cid(conv_mgr, umo)
+        if not cid:
+            raise RelayUnavailable("当前会话还没有对话，不新建，跳过私信唤醒")
+        conv = await conv_mgr.get_conversation(
+            umo, cid, create_if_not_exists=False
+        )
+        if conv is None:
+            raise RelayUnavailable("当前对话不存在，跳过私信唤醒")
+
+        session = MessageSession.from_str(umo)  # type: ignore[union-attr]
+        getter = getattr(context, "get_platform_inst", None)
+        platform = getter(session.platform_id) if callable(getter) else None
+        if platform is None:
+            raise RelayUnavailable(f"找不到平台适配器 {session.platform_id}")
+
+        prompt = build_relay_prompt(
+            body,
+            hint=hint or self.default_hint(),
+            sender_name=sender_name,
+            attachments=attachments,
+            max_chars=self.max_chars(),
+        )
+        event = AgentWakeupEvent(  # type: ignore[misc]
+            context=context,
+            session=session,
+            platform_meta=platform.meta(),
+            prompt=prompt,
+            source="plugin",
+            source_id=PLUGIN_NAME,
+            role="member",
+        )
+        config = self._build_config(context, umo)
+        req = ProviderRequest()  # type: ignore[misc]
+        req.conversation = conv
+        req.contexts = parse_history(conv)
+        req.prompt = prompt
+        req.system_prompt = ""
+        req.func_tool = None
+
+        result = await build_main_agent(  # type: ignore[misc]
+            event=event,
+            plugin_context=context,
+            config=config,
+            req=req,
+            plugin_tools=ToolSet(),  # type: ignore[misc]
+        )
+        if result is None:
+            raise RelayUnavailable("宿主没能构建主代理（可能没有可用模型）")
+
+        request = getattr(result, "provider_request", None) or req
+        self._strip_recursion_tools(request)
+        runner = result.agent_runner
+        writer = getattr(result, "conversation_events", None)
+
+        registered = False
+        if active_event_registry is not None:
+            try:
+                active_event_registry.register(event)
+                registered = True
+            except Exception as exc:  # noqa: BLE001
+                bridge_log("debug", "relay event register failed", error=str(exc))
+
+        status = "failed"
+        reply = ""
+        silent = False
+        has_send_oper = False
+        self._active.add(umo)
+        try:
+            if writer is not None:
+                await writer.start_turn(
+                    {"kind": "plugin", "umo": umo, "source_id": PLUGIN_NAME}
+                )
+            await asyncio.wait_for(
+                self._drive(runner, int(getattr(config, "max_steps", 8) or 8)),
+                timeout=self.timeout_seconds(),
+            )
+            response = runner.get_final_llm_resp()
+            reply = str(getattr(response, "completion_text", "") or "").strip()
+            has_send_oper = bool(getattr(event, "_has_send_oper", False))
+            explicit_no_reply = bool(
+                reply and reply.lower().startswith(NO_REPLY_TOKEN.lower())
+            )
+            # 只有明确回复 [NO_REPLY]，或既没说话也没通过工具发过消息，才算静默
+            silent = explicit_no_reply or (not reply and not has_send_oper)
+            if silent:
+                # 她决定不打扰用户：不发消息，这一轮也不写进历史
+                status = "cancelled"
+            else:
+                saved = bool(
+                    await save_agent_history(  # type: ignore[misc]
+                        req=request,
+                        llm_response=response,
+                        all_messages=runner.run_context.messages,
+                        runner_stats=runner.stats,
+                        commit=self._commit_factory(context, umo, cid),
+                        writer=writer,
+                    )
+                )
+                status = "completed" if saved else "failed"
+        finally:
+            if writer is not None:
+                try:
+                    await writer.finish_turn(status)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning(
+                        "[openbot-bridge] relay 结算对话轮次失败（不影响发送）：%s", exc
+                    )
+            if registered and active_event_registry is not None:
+                try:
+                    active_event_registry.unregister(event)
+                except Exception as exc:  # noqa: BLE001
+                    bridge_log("debug", "relay event unregister failed", error=str(exc))
+            self._active.discard(umo)
+
+        if silent:
+            bridge_log("info", "relay stayed silent", umo=umo)
+            return RelayOutcome(ok=True, sent=False, silent=True, characters=0)
+
+        # 若她只用 send_message_to_user 发了图/语音/文件，文字正文仍需补发，不能吞掉
+        get_extra = getattr(event, "get_extra", None)
+        sent_plain = (
+            get_extra("_send_message_to_user_current_session_plain_texts", [])
+            if callable(get_extra)
+            else []
+        )
+        already_sent_plain = isinstance(sent_plain, list) and bool(sent_plain)
+        text_sent = False
+        if reply and not already_sent_plain:
+            text_sent = await self._send_text(umo, reply)
+        sent = bool(has_send_oper or text_sent)
+        bridge_log(
+            "info",
+            "relay delivered",
+            umo=umo,
+            sent=sent,
+            chars=len(reply),
+        )
+        return RelayOutcome(ok=True, sent=sent, characters=len(reply))
+
+    @staticmethod
+    async def _current_cid(conv_mgr: Any, umo: str) -> str:
+        getter = getattr(conv_mgr, "get_curr_conversation_id", None)
+        if not callable(getter):
+            return ""
+        try:
+            return str(await getter(umo) or "").strip()
+        except Exception as exc:  # noqa: BLE001
+            bridge_log("warning", "relay read cid failed", umo=umo, error=str(exc))
+            return ""
+
+    def _build_config(self, context: Any, umo: str) -> Any:
+        """按宿主当前会话配置构建，再强制关掉所有会引发递归/流式的开关。"""
+        raw: dict[str, Any] = {}
+        getter = getattr(context, "get_config", None)
+        if callable(getter):
+            try:
+                raw = dict(getter(umo=umo) or {})
+            except Exception as exc:  # noqa: BLE001
+                bridge_log("warning", "relay config read failed", error=str(exc))
+                raw = {}
+        try:
+            config = MainAgentBuildConfig.from_config(raw)  # type: ignore[union-attr]
+        except Exception as exc:  # noqa: BLE001
+            bridge_log("warning", "relay config fallback", error=str(exc))
+            config = MainAgentBuildConfig(tool_call_timeout=60)  # type: ignore[misc]
+        config.streaming_response = False
+        config.call_request_hook = False
+        config.add_cron_tools = False
+        config.enable_message_delivery = True
+        config.max_steps = max(1, min(8, int(getattr(config, "max_steps", 8) or 8)))
+        return config
+
+    @staticmethod
+    def _strip_recursion_tools(request: Any) -> None:
+        """摘掉桥接/委派类工具，避免主代理又被派活形成互相唤醒。"""
+        tool_set = getattr(request, "func_tool", None)
+        tools = getattr(tool_set, "tools", None)
+        if not isinstance(tools, list):
+            return
+        kept = [
+            tool
+            for tool in tools
+            if not is_blocked_relay_tool(getattr(tool, "name", ""))
+        ]
+        if len(kept) != len(tools):
+            tool_set.tools = kept
+            bridge_log(
+                "debug",
+                "relay tools stripped",
+                removed=len(tools) - len(kept),
+            )
+
+    @staticmethod
+    def _commit_factory(
+        context: Any, umo: str, cid: str
+    ) -> Callable[[list[dict], int | None], Awaitable[None]]:
+        """给 save_agent_history 用的落盘回调。"""
+
+        async def _commit(history: list[dict], token_usage: int | None) -> None:
+            conv_mgr = getattr(context, "conversation_manager", None)
+            updater = getattr(conv_mgr, "update_conversation", None)
+            if not callable(updater):
+                raise RelayUnavailable("宿主没有 update_conversation")
+            await updater(umo, cid, history=history, token_usage=token_usage)
+
+        return _commit
+
+    @staticmethod
+    async def _drive(runner: Any, max_steps: int) -> None:
+        """把主代理跑到结束；只关心最终文字，中间事件全部丢弃。"""
+        stepper = getattr(runner, "step_until_done", None)
+        if callable(stepper):
+            async for _ in stepper(max_steps):
+                pass
+            return
+        while not runner.done():
+            async for _ in runner.step():
+                pass
+
+    async def _send_text(self, umo: str, text: str) -> bool:
+        """主代理没用 send_message_to_user 时，由插件把文字发出去。"""
+        body = str(text or "").strip()
+        if not body:
+            return False
+        push = getattr(getattr(self.plugin, "tasks", None), "push_text", None)
+        if not callable(push):
+            raise RelayUnavailable("插件没有可用的发送通道")
+        failed = await push(umo, body)
+        return int(failed or 0) == 0
+
+
+def default_delivery_mode(cfg: Callable[[str, str, Any], Any]) -> str:
+    """异步子代理默认投递方式（配置里的 subagent.async_delivery_mode）。"""
+    return normalize_delivery_mode(
+        cfg("subagent", "async_delivery_mode", "relay"), "relay"
+    )

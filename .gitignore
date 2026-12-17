@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+
+# AstrBot / OpenBot runtime data & backups
+data/
+*.db
+*.sqlite3
+*.bak
+*.log
+.env
