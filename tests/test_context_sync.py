@@ -317,7 +317,7 @@ async def test_long_text_is_truncated_with_total_hint() -> None:
     assert clamp_sync_context_chars(50) == 200
     assert clamp_sync_context_chars(99999) == 8000
     assert clamp_sync_context_chars("bad") == 2000
-    assert VERSION == "1.8.0"
+    assert VERSION == "1.8.1"
     await plugin.terminate()
 
 

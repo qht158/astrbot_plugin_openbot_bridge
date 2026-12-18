@@ -25,12 +25,7 @@ except Exception:  # noqa: BLE001
     ImageComponent = None  # type: ignore[assignment]
     RecordComponent = None  # type: ignore[assignment]
 
-try:
-    from astrbot.api import logger
-except Exception:  # noqa: BLE001
-    import logging
-
-    logger = logging.getLogger(__name__)
+from astrbot.api import logger
 
 from .batcher import BatchManager, QUIET_MARKER, quiet_degraded
 from .client import OpenBotClient

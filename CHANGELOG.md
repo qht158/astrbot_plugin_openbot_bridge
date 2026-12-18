@@ -2,6 +2,12 @@
 
 所有重要变更均记录于此。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.8.1] - 2026-12-18
+
+### 修复
+
+- **统一使用 AstrBot 官方日志记录器（`bridge/callback.py`、`bridge/tasks.py`）**：移除标准库 `logging` / `logging.getLogger(__name__)` 兜底回退，全部模块统一仅通过 `from astrbot.api import logger` 输出日志，符合 AstrBot 插件市场审核规范。
+
 ## [1.8.0] - 2026-12-18
 
 ### 新增

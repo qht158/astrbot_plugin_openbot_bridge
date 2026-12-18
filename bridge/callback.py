@@ -23,12 +23,7 @@ from typing import Any
 
 from aiohttp import web
 
-try:
-    from astrbot.api import logger
-except Exception:  # noqa: BLE001
-    import logging
-
-    logger = logging.getLogger(__name__)
+from astrbot.api import logger
 
 try:
     from astrbot.core.skills.skill_manager import SkillManager  # noqa: F401

@@ -599,7 +599,7 @@
       <div class="title-group">
         <h1>
           <span>OpenBot 桥接面板</span>
-          <span id="versionBadge" class="badge">v1.8.0</span>
+          <span id="versionBadge" class="badge">v1.8.1</span>
           <span id="connBadge" class="badge muted">检测中…</span>
           <span id="dirtyBadge" class="badge warn" style="display:none;">有未保存修改</span>
         </h1>
@@ -1086,7 +1086,7 @@
       function renderKPIs() {
         if (!serverData) return;
         const s = serverData.summary || {};
-        $("versionBadge").textContent = "v" + (serverData.version || "1.8.0");
+        $("versionBadge").textContent = "v" + (serverData.version || "1.8.1");
         const cb = $("connBadge");
         if (s.openbot_connected) {
           cb.className = "badge ok";

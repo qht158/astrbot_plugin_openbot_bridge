@@ -204,7 +204,7 @@ def test_web_api_routes_and_view_manifest() -> None:
 
     root = Path(__file__).resolve().parent.parent
     meta = yaml.safe_load((root / "metadata.yaml").read_text(encoding="utf-8"))
-    assert meta["version"] == "1.8.0"
+    assert meta["version"] == "1.8.1"
     assert isinstance(meta.get("views"), list) and len(meta["views"]) == 1
     assert meta["views"][0]["name"] == "dashboard"
     assert meta["views"][0]["target"] == "plugin_page"
@@ -223,3 +223,9 @@ def test_web_api_routes_and_view_manifest() -> None:
     assert "快速安装与 OpenBot 接入教程" in readme
     assert "Local scripts" in readme
     assert "astrbot_mcp_server.py" in readme
+
+    # AstrBot 插件市场规范防回归：运行时代码禁止使用标准库 logging 兜底
+    for py_file in [root / "main.py", *(root / "bridge").glob("*.py")]:
+        src = py_file.read_text(encoding="utf-8")
+        assert "import logging" not in src, f"{py_file.name} 不得导入标准库 logging"
+        assert "logging.getLogger" not in src, f"{py_file.name} 不得使用 logging.getLogger"
