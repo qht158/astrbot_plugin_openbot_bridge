@@ -15,18 +15,33 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Build AstrBot plugin zip
+      - name: Build AstrBot plugin zip and release notes
         shell: bash
         run: |
           TAG="${GITHUB_REF_NAME}"
+          VER="${TAG#v}"
           PKG="astrbot_plugin_openbot_bridge"
           ZIP_NAME="${PKG}-${TAG}.zip"
           mkdir -p "dist/${PKG}"
           cp main.py metadata.yaml _conf_schema.json astrbot_push.ps1 README.md CHANGELOG.md LICENSE "dist/${PKG}/"
-          cp -r bridge "dist/${PKG}/"
+          cp -r bridge views "dist/${PKG}/"
           find "dist/${PKG}" -name "__pycache__" -type d -exec rm -rf {} +
           (cd dist && zip -r "../${ZIP_NAME}" "${PKG}")
           cp mcp/astrbot_mcp_server.py ./astrbot_mcp_server.py
+
+          python3 - "${VER}" "${TAG}" "${ZIP_NAME}" <<'PY' > release_notes.md
+          import pathlib, re, sys
+          ver, tag, zip_name = sys.argv[1], sys.argv[2], sys.argv[3]
+          cl = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+          m = re.search(rf"^## \[{re.escape(ver)}\][^\n]*\n(.*?)(?=^## \[|\Z)", cl, re.M | re.S)
+          body = m.group(1).strip() if m else f"AstrBot ↔ OpenBot 双向桥接插件 {tag} 正式发布。"
+          print("## 安装与使用\n")
+          print(f"- **AstrBot 插件安装包**：下载 `{zip_name}`，在 AstrBot WebUI「插件 → 上传安装」即可。")
+          print("- **OpenBot 侧快速接入**：在 OpenBot 目标助手的 `Settings → Permissions` 中开启 `Local scripts`，再打开 AstrBot「扩展功能 → OpenBot 桥接面板」点「重新检测」即可自动连上。")
+          print("- **进阶双向控制（可选）**：配套 MCP 服务端脚本见附件 `astrbot_mcp_server.py`。\n")
+          print(f"## 更新内容（{tag}）\n")
+          print(body)
+          PY
 
       - name: Publish GitHub Release
         env:
@@ -38,4 +53,4 @@ jobs:
           gh release delete "${TAG}" --yes || true
           gh release create "${TAG}" "${ZIP_NAME}" "astrbot_mcp_server.py" \
             --title "OpenBot Bridge ${TAG}" \
-            --notes "AstrBot ↔ OpenBot 双向桥接插件 ${TAG}：直接下载 ${ZIP_NAME} 在 AstrBot 后台「上传压缩包安装」即可；OpenBot 侧配套 MCP 服务端见 astrbot_mcp_server.py。"
+            --notes-file release_notes.md

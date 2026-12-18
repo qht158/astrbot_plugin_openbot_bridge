@@ -1,0 +1,1729 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OpenBot 桥接面板</title>
+  <script src="/api/plugin/page/bridge-sdk.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    :root {
+      --bg: #0f1117;
+      --bg-elev: #171a23;
+      --bg-card: #1c202b;
+      --bg-hover: #242938;
+      --border: rgba(255, 255, 255, 0.09);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --text: #eef1f7;
+      --text-muted: #9aa3b5;
+      --accent: #6c8cff;
+      --accent-soft: rgba(108, 140, 255, 0.16);
+      --ok: #34d399;
+      --ok-soft: rgba(52, 211, 153, 0.15);
+      --warn: #fbbf24;
+      --warn-soft: rgba(251, 191, 36, 0.15);
+      --danger: #f87171;
+      --danger-soft: rgba(248, 113, 113, 0.15);
+      --purple: #a78bfa;
+      --purple-soft: rgba(167, 139, 250, 0.16);
+      --radius: 12px;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    html[data-theme="light"] {
+      --bg: #f5f7fb;
+      --bg-elev: #ffffff;
+      --bg-card: #ffffff;
+      --bg-hover: #f0f3fa;
+      --border: rgba(15, 23, 42, 0.09);
+      --border-strong: rgba(15, 23, 42, 0.18);
+      --text: #141923;
+      --text-muted: #5c667a;
+      --accent: #3b66f5;
+      --accent-soft: rgba(59, 102, 245, 0.1);
+      --ok: #059669;
+      --ok-soft: rgba(5, 150, 105, 0.12);
+      --warn: #d97706;
+      --warn-soft: rgba(217, 119, 6, 0.12);
+      --danger: #dc2626;
+      --danger-soft: rgba(220, 38, 38, 0.1);
+      --purple: #7c3aed;
+      --purple-soft: rgba(124, 58, 237, 0.1);
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 14px;
+      line-height: 1.5;
+    }
+
+    .shell {
+      max-width: 1380px;
+      margin: 0 auto;
+      padding: 16px 20px 44px;
+    }
+
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .title-group h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .subtitle {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-top: 3px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      white-space: nowrap;
+    }
+    .badge.ok { background: var(--ok-soft); color: var(--ok); }
+    .badge.warn { background: var(--warn-soft); color: var(--warn); }
+    .badge.danger { background: var(--danger-soft); color: var(--danger); }
+    .badge.purple { background: var(--purple-soft); color: var(--purple); }
+    .badge.muted { background: var(--bg-hover); color: var(--text-muted); }
+
+    .actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    button {
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      border-radius: 8px;
+      padding: 7px 14px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-card);
+      color: var(--text);
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+    }
+    button:hover:not(:disabled) { background: var(--bg-hover); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    button.primary:hover:not(:disabled) { opacity: 0.92; background: var(--accent); }
+    button.ok-btn {
+      background: var(--ok-soft);
+      border-color: var(--ok);
+      color: var(--ok);
+    }
+    button.purple-btn {
+      background: var(--purple-soft);
+      border-color: var(--purple);
+      color: var(--purple);
+    }
+    button.danger-btn {
+      background: var(--danger-soft);
+      border-color: var(--danger);
+      color: var(--danger);
+    }
+    button.sm { padding: 4px 10px; font-size: 12px; border-radius: 6px; }
+
+    .banner {
+      display: none;
+      padding: 10px 14px;
+      border-radius: 10px;
+      margin-bottom: 14px;
+      font-size: 13px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-card);
+    }
+    .banner.show { display: block; }
+    .banner.error { background: var(--danger-soft); border-color: var(--danger); color: var(--danger); }
+    .banner.warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
+    .banner.info { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+
+    .guide-box {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      margin-bottom: 14px;
+      overflow: hidden;
+    }
+    .guide-box summary {
+      list-style: none;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      user-select: none;
+    }
+    .guide-box summary::-webkit-details-marker { display: none; }
+    .guide-box summary:hover { background: var(--bg-hover); }
+    .guide-toggle {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--accent);
+      white-space: nowrap;
+    }
+    .guide-body {
+      padding: 0 14px 14px;
+      border-top: 1px solid var(--border);
+    }
+    .guide-steps {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 10px;
+      margin-top: 12px;
+    }
+    .guide-step {
+      background: var(--bg-elev);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 12.5px;
+    }
+    .guide-step-title {
+      font-weight: 700;
+      margin-bottom: 4px;
+      color: var(--text);
+    }
+    .guide-step p {
+      margin: 0;
+      color: var(--text-muted);
+      line-height: 1.55;
+    }
+    .guide-note {
+      margin-top: 10px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+    .guide-box code {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      padding: 1px 5px;
+      border-radius: 5px;
+      background: var(--bg-hover);
+      color: var(--text);
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .kpi {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px 16px;
+    }
+    .kpi-label { font-size: 12px; color: var(--text-muted); }
+    .kpi-value { font-size: 21px; font-weight: 700; margin: 4px 0 2px; }
+    .kpi-sub { font-size: 12px; color: var(--text-muted); }
+
+    .tabs {
+      display: flex;
+      gap: 6px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 16px;
+      overflow-x: auto;
+    }
+    .tab {
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      padding: 10px 14px;
+      border-radius: 8px 8px 0 0;
+      border-bottom: 2px solid transparent;
+      white-space: nowrap;
+    }
+    .tab:hover { color: var(--text); background: var(--bg-hover); }
+    .tab.active {
+      color: var(--accent);
+      border-bottom-color: var(--accent);
+      background: transparent;
+    }
+
+    .panel { display: none; }
+    .panel.active { display: block; }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .search-box {
+      flex: 1 1 240px;
+      max-width: 400px;
+      padding: 8px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-elev);
+      color: var(--text);
+      font-size: 13px;
+      outline: none;
+    }
+    .search-box:focus { border-color: var(--accent); }
+
+    .pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .pill {
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-size: 12px;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      color: var(--text-muted);
+    }
+    .pill.active {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      margin-bottom: 14px;
+    }
+    .card h3 {
+      margin: 0 0 12px;
+      font-size: 15px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .grid-cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    .item-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .item-card:hover {
+      border-color: var(--border-strong);
+      background: var(--bg-hover);
+    }
+    .item-card.selected {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1px var(--accent-soft);
+    }
+    .item-card.allowed {
+      border-color: rgba(52, 211, 153, 0.45);
+    }
+    .item-card.forward {
+      border-color: rgba(167, 139, 250, 0.55);
+    }
+
+    .card-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .card-name {
+      font-size: 15px;
+      font-weight: 700;
+      word-break: break-word;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .card-meta {
+      font-size: 12px;
+      color: var(--text-muted);
+      font-family: var(--mono);
+      word-break: break-all;
+    }
+    .card-stats {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    .stat-box {
+      background: var(--bg-elev);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 10px;
+    }
+    .stat-box .k { font-size: 11px; color: var(--text-muted); }
+    .stat-box .v { font-size: 13px; font-weight: 600; margin-top: 2px; }
+
+    .card-actions {
+      display: flex;
+      gap: 8px;
+      margin-top: auto;
+    }
+    .card-actions button {
+      flex: 1;
+      text-align: center;
+    }
+
+    .adapter-group {
+      margin-bottom: 14px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--bg-elev);
+      overflow: hidden;
+    }
+    .adapter-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 14px;
+      cursor: pointer;
+      user-select: none;
+      background: var(--bg-card);
+      border-bottom: 1px solid var(--border);
+    }
+    .adapter-head:hover { background: var(--bg-hover); }
+    .adapter-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 700;
+      font-size: 14px;
+    }
+    .adapter-body {
+      padding: 12px;
+    }
+    .adapter-body.collapsed { display: none; }
+
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 12px;
+    }
+    .two-col {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+      gap: 14px;
+    }
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .field label {
+      font-size: 12px;
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+    .field input[type="text"],
+    .field input[type="number"],
+    .field select,
+    .field textarea {
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-elev);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 13px;
+      outline: none;
+    }
+    .field textarea {
+      min-height: 76px;
+      resize: vertical;
+    }
+    .field input:focus, .field select:focus, .field textarea:focus {
+      border-color: var(--accent);
+    }
+
+    .check-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg-elev);
+    }
+    .check-row .lbl { font-size: 13px; font-weight: 600; }
+    .check-row .hint { font-size: 11.5px; color: var(--text-muted); margin-top: 2px; }
+
+    .switch {
+      position: relative;
+      display: inline-block;
+      width: 38px;
+      height: 21px;
+      flex-shrink: 0;
+    }
+    .switch input { opacity: 0; width: 0; height: 0; }
+    .slider {
+      position: absolute;
+      cursor: pointer;
+      inset: 0;
+      background: var(--border-strong);
+      border-radius: 999px;
+      transition: 0.2s;
+    }
+    .slider::before {
+      content: "";
+      position: absolute;
+      height: 15px;
+      width: 15px;
+      left: 3px;
+      top: 3px;
+      background: #fff;
+      border-radius: 50%;
+      transition: 0.2s;
+    }
+    .switch input:checked + .slider { background: var(--accent); }
+    .switch input:checked + .slider::before { transform: translateX(17px); }
+
+    .table-wrap {
+      overflow-x: auto;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    th, td {
+      text-align: left;
+      padding: 9px 10px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: middle;
+    }
+    th {
+      font-size: 12px;
+      color: var(--text-muted);
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .mono { font-family: var(--mono); font-size: 12px; }
+    .empty {
+      text-align: center;
+      padding: 28px 16px;
+      color: var(--text-muted);
+      font-size: 13px;
+    }
+
+    .add-umo-bar {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 10px;
+    }
+    .add-umo-bar input {
+      flex: 1 1 260px;
+      padding: 7px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-elev);
+      color: var(--text);
+      font-size: 13px;
+      font-family: var(--mono);
+      outline: none;
+    }
+
+    .toast {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      background: var(--bg-card);
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+      padding: 10px 16px;
+      border-radius: 10px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+      font-size: 13px;
+      opacity: 0;
+      transform: translateY(10px);
+      pointer-events: none;
+      transition: opacity 0.2s, transform 0.2s;
+      z-index: 99;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="header">
+      <div class="title-group">
+        <h1>
+          <span>OpenBot 桥接面板</span>
+          <span id="versionBadge" class="badge">v1.8.0</span>
+          <span id="connBadge" class="badge muted">检测中…</span>
+          <span id="dirtyBadge" class="badge warn" style="display:none;">有未保存修改</span>
+        </h1>
+        <div id="subtitle" class="subtitle">自动检测本机 OpenBot 助手与 AstrBot 已接入群聊/频道/私聊会话，点选即生效</div>
+      </div>
+      <div class="actions">
+        <button id="btnRescan" type="button">重新检测</button>
+        <button id="btnReset" type="button" style="display:none;">还原修改</button>
+        <button id="btnSaveSel" type="button" class="primary">保存助手与会话选择</button>
+      </div>
+    </header>
+
+    <div id="banner" class="banner"></div>
+
+    <details id="guideBox" class="guide-box">
+      <summary>
+        <span>新手安装与 OpenBot 接入教程（首次接入或检测不到助手看这里）</span>
+        <span id="guideToggleText" class="guide-toggle">展开查看 ▾</span>
+      </summary>
+      <div class="guide-body">
+        <div class="guide-steps">
+          <div class="guide-step">
+            <div class="guide-step-title">1. 在 OpenBot 打开 1 个开关（必做）</div>
+            <p>打开目标助手的设置 → <code>Permissions</code> → 开启 <code>Local scripts</code>。想在下方检测到几个助手就给几个开（建议顺手调高每小时调用上限）。开启后插件自动读取本机连接文件，<strong>无需手填 URL 和 Token</strong>。</p>
+          </div>
+          <div class="guide-step">
+            <div class="guide-step-title">2. 回到本面板点选并保存</div>
+            <p>点右上角<strong>重新检测</strong>，选中默认目标助手（可选），再到「群频道与会话权限」勾选放行白名单或全量转发，点<strong>保存助手与会话选择</strong>即生效。</p>
+          </div>
+          <div class="guide-step">
+            <div class="guide-step-title">3. 进阶：反向调用 AstrBot（可选）</div>
+            <p>如需 OpenBot 反向调用 AstrBot 插件、技能、MCP 或主动推消息，在 OpenBot 的 MCP 设置里挂载配套的 <code>astrbot_mcp_server.py</code> 即可（大部分功能走本机回调、免填 API Key）。</p>
+          </div>
+        </div>
+        <div class="guide-note">
+          提示：AstrBot 与 OpenBot 需运行在同一台电脑上（<code>127.0.0.1</code>）；默认仅 AstrBot 管理员可用，避免陌生人指挥本机 OpenBot。
+        </div>
+      </div>
+    </details>
+
+    <section class="kpi-grid">
+      <div class="kpi">
+        <div class="kpi-label">OpenBot 连接与助手</div>
+        <div id="kpiAgents" class="kpi-value">-</div>
+        <div id="kpiAgentsSub" class="kpi-sub">等待加载…</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">已检测群频道与会话</div>
+        <div id="kpiSessions" class="kpi-value">-</div>
+        <div id="kpiSessionsSub" class="kpi-sub">-</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">反向回调与真本体直连</div>
+        <div id="kpiCallback" class="kpi-value">-</div>
+        <div id="kpiCallbackSub" class="kpi-sub">-</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">任务与异步回传</div>
+        <div id="kpiTasks" class="kpi-value">-</div>
+        <div id="kpiTasksSub" class="kpi-sub">-</div>
+      </div>
+    </section>
+
+    <nav class="tabs">
+      <button class="tab active" data-tab="agents" type="button">OpenBot 助手选择</button>
+      <button class="tab" data-tab="sessions" type="button">群频道与会话权限</button>
+      <button class="tab" data-tab="settings" type="button">回传策略与任务监测</button>
+    </nav>
+
+    <!-- Tab 1: OpenBot 助手选择 -->
+    <section id="tab-agents" class="panel active">
+      <div class="toolbar">
+        <input id="agentSearch" class="search-box" type="text" placeholder="搜索 OpenBot 助手名称或 ID…" />
+        <div class="actions">
+          <button id="btnClearTarget" type="button" class="sm">清空默认（仅单助手时自动选）</button>
+        </div>
+      </div>
+
+      <div id="agentsGrid" class="grid-cards">
+        <div class="empty">正在检测本机 OpenBot 助手…</div>
+      </div>
+
+      <div class="card">
+        <h3>
+          <span>子代理调用与分工提示</span>
+          <span class="badge muted">与顶部「保存助手与会话选择」一起保存</span>
+        </h3>
+        <div class="form-grid" style="margin-bottom:12px;">
+          <div class="check-row">
+            <div>
+              <div class="lbl">启用子代理 LLM 工具</div>
+              <div class="hint">允许宿主主模型在聊天里直接调用 openbot_delegate 派活</div>
+            </div>
+            <label class="switch">
+              <input id="chkSubagentTools" type="checkbox" />
+              <span class="slider"></span>
+            </label>
+          </div>
+          <div class="field">
+            <label for="txtTargetAgentManual">当前默认目标助手（支持点击上方卡片切换，也可留空）</label>
+            <input id="txtTargetAgentManual" type="text" placeholder="留空表示不固定，有多个助手时用 /ask @名字 指定" />
+          </div>
+        </div>
+        <div class="field">
+          <label for="txtRoutingHint">分工提示（传给宿主主模型参考，说明什么任务优先派给哪个助手）</label>
+          <textarea id="txtRoutingHint" placeholder="例如：日常统筹交给助手A，长文档与终端排查交给助手B，简单杂活交给免费助手"></textarea>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 2: 群频道与会话权限 -->
+    <section id="tab-sessions" class="panel">
+      <div class="card">
+        <h3>
+          <span>权限放行与全量转发总开关</span>
+          <span class="badge muted">点选下方卡片即可勾选群聊/频道/私聊</span>
+        </h3>
+        <div class="form-grid" style="margin-bottom:12px;">
+          <div class="check-row">
+            <div>
+              <div class="lbl">仅管理员可用（only_admin）</div>
+              <div class="hint">关闭且白名单为空时，所有会话均可触发桥接</div>
+            </div>
+            <label class="switch">
+              <input id="chkOnlyAdmin" type="checkbox" />
+              <span class="slider"></span>
+            </label>
+          </div>
+          <div class="check-row">
+            <div>
+              <div class="lbl">开启全部转发（forward_all）</div>
+              <div class="hint">被标为「全量转发」的会话消息将直接转交 OpenBot</div>
+            </div>
+            <label class="switch">
+              <input id="chkForwardAll" type="checkbox" />
+              <span class="slider"></span>
+            </label>
+          </div>
+          <div class="check-row">
+            <div>
+              <div class="lbl">群聊必须 @ 才转发</div>
+              <div class="hint">防群聊闲聊刷额度，私聊不受此项限制</div>
+            </div>
+            <label class="switch">
+              <input id="chkGroupRequireAt" type="checkbox" />
+              <span class="slider"></span>
+            </label>
+          </div>
+          <div class="field">
+            <label for="txtAllowedSenders">允许的发送者 ID 白名单（逗号分隔）</label>
+            <input id="txtAllowedSenders" type="text" placeholder="例如 100001, 100002" />
+          </div>
+        </div>
+        <div class="add-umo-bar">
+          <input id="txtCustomUmo" type="text" placeholder="手动补录尚未产生对话的新群/频道 UMO，例如 aiocqhttp:GroupMessage:123456" />
+          <button id="btnAddAllowedUmo" type="button" class="sm ok-btn">+ 加入白名单</button>
+          <button id="btnAddForwardUmo" type="button" class="sm purple-btn">+ 加入全量转发</button>
+        </div>
+      </div>
+
+      <div class="toolbar">
+        <input id="sessionSearch" class="search-box" type="text" placeholder="搜索群号、会话 ID、适配器或标题…" />
+        <div id="sessionTypePills" class="pills">
+          <button class="pill active" data-stype="all" type="button">全部会话</button>
+          <button class="pill" data-stype="group" type="button">群聊 / 频道</button>
+          <button class="pill" data-stype="private" type="button">私聊</button>
+          <button class="pill" data-stype="allowed" type="button">已放行白名单</button>
+          <button class="pill" data-stype="forward" type="button">已全量转发</button>
+        </div>
+      </div>
+
+      <div id="adapterPills" class="pills" style="margin-bottom:12px;"></div>
+
+      <div id="sessionsContainer">
+        <div class="empty">正在扫描本机已接入的群聊与私聊会话…</div>
+      </div>
+    </section>
+
+    <!-- Tab 3: 回传策略与任务监测 -->
+    <section id="tab-settings" class="panel">
+      <div class="two-col">
+        <div class="card">
+          <h3>
+            <span>异步回传与夜间免打扰</span>
+            <button id="btnSaveSettings" type="button" class="primary sm">保存策略设置</button>
+          </h3>
+          <div class="form-grid">
+            <div class="field">
+              <label for="selDeliveryMode">异步默认回传方式</label>
+              <select id="selDeliveryMode">
+                <option value="relay">relay（私信唤醒宿主按自己口吻转述）</option>
+                <option value="direct">direct（插件直接发送原文）</option>
+                <option value="silent">silent（仅静默写入上下文，不发消息）</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="numBatchWindow">多助手批次汇聚窗口（秒）</label>
+              <input id="numBatchWindow" type="number" min="3" max="60" />
+            </div>
+            <div class="check-row">
+              <div>
+                <div class="lbl">relay 失败时改直发</div>
+                <div class="hint">确保后台结果不丢失</div>
+              </div>
+              <label class="switch">
+                <input id="chkRelayFallback" type="checkbox" />
+                <span class="slider"></span>
+              </label>
+            </div>
+            <div class="check-row">
+              <div>
+                <div class="lbl">同步回传内容到上下文</div>
+                <div class="hint">让宿主模型知道已发出过的结果</div>
+              </div>
+              <label class="switch">
+                <input id="chkSyncContext" type="checkbox" />
+                <span class="slider"></span>
+              </label>
+            </div>
+            <div class="check-row">
+              <div>
+                <div class="lbl">启用夜间免打扰</div>
+                <div class="hint">非紧急 relay 自动静默留档</div>
+              </div>
+              <label class="switch">
+                <input id="chkQuietEnabled" type="checkbox" />
+                <span class="slider"></span>
+              </label>
+            </div>
+            <div class="field">
+              <label for="txtQuietRange">免打扰时段（HH:MM-HH:MM）</label>
+              <input id="txtQuietRange" type="text" placeholder="23:30-08:00" />
+            </div>
+            <div class="check-row">
+              <div>
+                <div class="lbl">紧急任务豁免免打扰</div>
+                <div class="hint">标记 urgent=true 时照常转述</div>
+              </div>
+              <label class="switch">
+                <input id="chkQuietExempt" type="checkbox" />
+                <span class="slider"></span>
+              </label>
+            </div>
+            <div class="field">
+              <label for="numSyncTimeout">子代理同步等待上限（秒）</label>
+              <input id="numSyncTimeout" type="number" min="10" max="120" />
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3><span>进度心跳、入站上下文与限流护栏</span></h3>
+          <div class="form-grid">
+            <div class="check-row">
+              <div>
+                <div class="lbl">启用进度心跳接口</div>
+                <div class="hint">记录后台长任务阶段进展</div>
+              </div>
+              <label class="switch">
+                <input id="chkProgressEnabled" type="checkbox" />
+                <span class="slider"></span>
+              </label>
+            </div>
+            <div class="check-row">
+              <div>
+                <div class="lbl">允许进度提醒发到 IM</div>
+                <div class="hint">关闭则只更新状态不刷屏</div>
+              </div>
+              <label class="switch">
+                <input id="chkProgressNotify" type="checkbox" />
+                <span class="slider"></span>
+              </label>
+            </div>
+            <div class="check-row">
+              <div>
+                <div class="lbl">入站附带引用消息</div>
+                <div class="hint">自动提取被引用消息正文</div>
+              </div>
+              <label class="switch">
+                <input id="chkInRef" type="checkbox" />
+                <span class="slider"></span>
+              </label>
+            </div>
+            <div class="check-row">
+              <div>
+                <div class="lbl">入站附带图片/文件</div>
+                <div class="hint">落盘本地路径供助手读取</div>
+              </div>
+              <label class="switch">
+                <input id="chkInMedia" type="checkbox" />
+                <span class="slider"></span>
+              </label>
+            </div>
+            <div class="check-row">
+              <div>
+                <div class="lbl">入站附带近期对话摘要</div>
+                <div class="hint">帮助助手衔接上下文</div>
+              </div>
+              <label class="switch">
+                <input id="chkInHistory" type="checkbox" />
+                <span class="slider"></span>
+              </label>
+            </div>
+            <div class="field">
+              <label for="numMaxAll">/ask all 最多同时调用助手数</label>
+              <input id="numMaxAll" type="number" min="0" max="50" />
+            </div>
+            <div class="field">
+              <label for="numMaxConcurrent">单会话并发任务上限</label>
+              <input id="numMaxConcurrent" type="number" min="0" max="20" />
+            </div>
+            <div class="field">
+              <label for="numDedup">重复消息去重窗口（秒）</label>
+              <input id="numDedup" type="number" min="0" max="600" />
+            </div>
+            <div class="field">
+              <label for="numCooldown">同一用户提交冷却（秒）</label>
+              <input id="numCooldown" type="number" min="0" max="3600" />
+            </div>
+            <div class="field">
+              <label for="numProgressInterval">进度提醒最小间隔（秒）</label>
+              <input id="numProgressInterval" type="number" min="10" max="3600" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>
+          <span>在途任务与近期投递记录</span>
+          <button id="btnRefreshTasks" type="button" class="sm">刷新任务</button>
+        </h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>任务号</th>
+                <th>目标助手</th>
+                <th>会话 UMO</th>
+                <th>摘要 / 阶段进度</th>
+                <th>模式</th>
+                <th>状态</th>
+                <th>耗时</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="tasksTableBody">
+              <tr><td colspan="8" class="empty">暂无任务记录</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    (function () {
+      let bridge = null;
+      let serverData = null;
+
+      let agentSearch = "";
+      let sessionSearch = "";
+      let sessionTypeFilter = "all";
+      let activeAdapter = "all";
+      const collapsedAdapters = new Set();
+      const expandedAdapterLimits = new Set();
+      const probeResults = new Map();
+
+      let draft = {
+        target_agent: "",
+        only_admin: true,
+        forward_all: false,
+        forward_group_require_at: true,
+        allowed_umos: new Set(),
+        forward_umos: new Set(),
+        allowed_sender_ids: [],
+        routing_hint: "",
+        enable_subagent_tools: true,
+        dirty: false,
+      };
+
+      const $ = (id) => document.getElementById(id);
+
+      function showToast(msg) {
+        const el = $("toast");
+        el.textContent = msg;
+        el.classList.add("show");
+        clearTimeout(showToast._t);
+        showToast._t = setTimeout(() => el.classList.remove("show"), 2600);
+      }
+
+      function showBanner(msg, type) {
+        const el = $("banner");
+        if (!msg) {
+          el.className = "banner";
+          el.textContent = "";
+          return;
+        }
+        el.className = "banner show " + (type || "info");
+        el.textContent = msg;
+      }
+
+      function escapeHtml(str) {
+        return String(str == null ? "" : str)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      function parseList(raw) {
+        if (Array.isArray(raw)) raw = raw.join(",");
+        const out = [];
+        const seen = new Set();
+        for (const p of String(raw || "").split(/[,、，;；\n\r]+/)) {
+          const t = p.trim();
+          if (t && !seen.has(t)) {
+            seen.add(t);
+            out.push(t);
+          }
+        }
+        return out;
+      }
+
+      function setDirty(flag) {
+        draft.dirty = !!flag;
+        $("dirtyBadge").style.display = draft.dirty ? "inline-flex" : "none";
+        $("btnReset").style.display = draft.dirty ? "inline-block" : "none";
+      }
+
+      function loadDraftFromServer(data) {
+        const bg = (data.config && data.config.bridge_general) || {};
+        const sub = (data.config && data.config.subagent) || {};
+        draft.target_agent = bg.target_agent || "";
+        draft.only_admin = bg.only_admin !== false;
+        draft.forward_all = !!bg.forward_all;
+        draft.forward_group_require_at = bg.forward_group_require_at !== false;
+        draft.allowed_umos = new Set(bg.allowed_umos || []);
+        draft.forward_umos = new Set(bg.forward_umos || []);
+        draft.allowed_sender_ids = parseList(bg.allowed_sender_ids || []);
+        draft.routing_hint = sub.routing_hint || "";
+        draft.enable_subagent_tools = sub.enable_subagent_tools !== false;
+
+        $("txtTargetAgentManual").value = draft.target_agent;
+        $("txtRoutingHint").value = draft.routing_hint;
+        $("chkSubagentTools").checked = draft.enable_subagent_tools;
+        $("chkOnlyAdmin").checked = draft.only_admin;
+        $("chkForwardAll").checked = draft.forward_all;
+        $("chkGroupRequireAt").checked = draft.forward_group_require_at;
+        $("txtAllowedSenders").value = draft.allowed_sender_ids.join(", ");
+        setDirty(false);
+      }
+
+      function fillSettingsForm(data) {
+        const bg = (data.config && data.config.bridge_general) || {};
+        const sub = (data.config && data.config.subagent) || {};
+        const bat = (data.config && data.config.batcher) || {};
+        const prog = (data.config && data.config.progress) || {};
+        const inb = (data.config && data.config.inbound) || {};
+
+        $("selDeliveryMode").value = sub.async_delivery_mode || "relay";
+        $("numBatchWindow").value = bat.batch_window_seconds ?? 12;
+        $("chkRelayFallback").checked = sub.relay_fallback_to_direct !== false;
+        $("chkSyncContext").checked = bg.sync_push_to_context !== false;
+        $("chkQuietEnabled").checked = !!bat.quiet_hours_enabled;
+        $("txtQuietRange").value = bat.quiet_hours_range || "23:30-08:00";
+        $("chkQuietExempt").checked = bat.quiet_hours_exempt_urgent !== false;
+        $("numSyncTimeout").value = sub.sync_timeout_seconds ?? 90;
+
+        $("chkProgressEnabled").checked = prog.enable_progress !== false;
+        $("chkProgressNotify").checked = !!prog.progress_notify_enabled;
+        $("chkInRef").checked = inb.enable_reference !== false;
+        $("chkInMedia").checked = inb.enable_media !== false;
+        $("chkInHistory").checked = inb.enable_history !== false;
+        $("numMaxAll").value = bg.max_all_targets ?? 3;
+        $("numMaxConcurrent").value = bg.max_concurrent_per_umo ?? 3;
+        $("numDedup").value = bg.dedup_window_seconds ?? 45;
+        $("numCooldown").value = bg.user_cooldown_seconds ?? 0;
+        $("numProgressInterval").value = prog.progress_notify_min_interval ?? 60;
+      }
+
+      function renderKPIs() {
+        if (!serverData) return;
+        const s = serverData.summary || {};
+        $("versionBadge").textContent = "v" + (serverData.version || "1.8.0");
+        const cb = $("connBadge");
+        if (s.openbot_connected) {
+          cb.className = "badge ok";
+          cb.textContent = "OpenBot 已连接";
+        } else {
+          cb.className = "badge danger";
+          cb.textContent = "OpenBot 未连接";
+        }
+        $("subtitle").textContent =
+          `上次检测：${serverData.checked_at || "-"} · 运行时长 ${serverData.uptime || "-"} · 点击卡片即可切换默认助手、放行白名单与全量转发`;
+
+        if (!s.openbot_connected && s.openbot_error) {
+          showBanner("未能连接本机 OpenBot：" + s.openbot_error, "warn");
+        } else {
+          showBanner("", "info");
+        }
+
+        const guideBox = $("guideBox");
+        if (guideBox && !guideBox.dataset.userToggled) {
+          const needGuide = !s.openbot_connected || (s.agent_count || 0) === 0;
+          guideBox.open = needGuide;
+          const gt = $("guideToggleText");
+          if (gt) gt.textContent = guideBox.open ? "收起指引 ▴" : "展开查看 ▾";
+        }
+
+        const targetDisplay = draft.target_agent ? draft.target_agent : "未固定（自动/指定）";
+        $("kpiAgents").textContent = `${s.agent_count || 0} 个助手`;
+        $("kpiAgentsSub").textContent = `当前默认：${targetDisplay}`;
+
+        $("kpiSessions").textContent = `${s.session_count || 0} 个会话`;
+        $("kpiSessionsSub").textContent =
+          `群聊/频道 ${s.group_count || 0} · 私聊 ${s.private_count || 0} · 白名单 ${draft.allowed_umos.size} · 全转发 ${draft.forward_umos.size}`;
+
+        $("kpiCallback").textContent = s.callback_running ? "运行中" : "未启动";
+        $("kpiCallbackSub").textContent =
+          `工具 ${s.plugin_tools_count || 0} / MCP ${s.mcp_tools_count || 0} · 群聊直连${s.host_chat_available ? "可用" : "不可用"}`;
+
+        $("kpiTasks").textContent = `${s.active_tasks || 0} 个在途`;
+        $("kpiTasksSub").textContent =
+          `近 1 小时投递 ${s.hour_deliveries || 0} 次 · 默认回传 ${s.async_delivery_mode || "relay"}`;
+      }
+
+      function isAgentDefault(a) {
+        const t = (draft.target_agent || "").trim().toLowerCase();
+        if (!t) return false;
+        return a.name.toLowerCase() === t || a.id.toLowerCase() === t;
+      }
+
+      function renderAgents() {
+        const wrap = $("agentsGrid");
+        const agents = (serverData && serverData.agents) || [];
+        const q = agentSearch.trim().toLowerCase();
+        const filtered = agents.filter((a) => {
+          if (!q) return true;
+          return `${a.name} ${a.id}`.toLowerCase().includes(q);
+        });
+
+        if (!filtered.length) {
+          const msg = agents.length
+            ? "没有匹配当前搜索词的助手。"
+            : "暂未检测到可用 OpenBot 助手。请先在 OpenBot 中为至少一个助手开启 Permissions > Local scripts，然后点击右上角「重新检测」。";
+          wrap.innerHTML = `<div class="empty" style="grid-column:1/-1;">${escapeHtml(msg)}</div>`;
+          return;
+        }
+
+        wrap.innerHTML = filtered.map((a) => {
+          const def = isAgentDefault(a);
+          const probe = probeResults.get(a.id);
+          const probeHtml = probe
+            ? `<span class="badge ${probe.reachable ? "ok" : "danger"}">${escapeHtml(probe.text)}</span>`
+            : "";
+          return `
+            <div class="item-card ${def ? "selected" : ""}">
+              <div class="card-top">
+                <div>
+                  <div class="card-name">
+                    <span>${escapeHtml(a.name)}</span>
+                    ${def ? '<span class="badge ok">默认助手</span>' : ""}
+                    ${probeHtml}
+                  </div>
+                  <div class="card-meta" title="${escapeHtml(a.id)}">ID: …${escapeHtml(a.short_id)}</div>
+                </div>
+                <span class="badge ${a.inflight > 0 ? "warn" : "muted"}">${a.inflight > 0 ? `在途 ${a.inflight}` : "空闲"}</span>
+              </div>
+              <div class="card-stats">
+                <div class="stat-box">
+                  <div class="k">在途任务</div>
+                  <div class="v">${a.inflight} 个</div>
+                </div>
+                <div class="stat-box">
+                  <div class="k">已配例程</div>
+                  <div class="v">${a.routine_count} 个</div>
+                </div>
+              </div>
+              <div class="card-actions">
+                <button type="button" class="sm ${def ? "primary" : ""}" data-act="set-default" data-name="${escapeHtml(a.name)}">
+                  ${def ? "✓ 已设为默认" : "设为默认助手"}
+                </button>
+                <button type="button" class="sm" data-act="probe" data-id="${escapeHtml(a.id)}">测连通</button>
+              </div>
+            </div>
+          `;
+        }).join("");
+
+        wrap.querySelectorAll("button[data-act='set-default']").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const name = btn.dataset.name || "";
+            draft.target_agent = name;
+            $("txtTargetAgentManual").value = name;
+            setDirty(true);
+            renderKPIs();
+            renderAgents();
+            showToast(`已选中「${name}」为默认目标助手，记得点保存`);
+          });
+        });
+
+        wrap.querySelectorAll("button[data-act='probe']").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            const id = btn.dataset.id || "";
+            btn.disabled = true;
+            btn.textContent = "探测中…";
+            try {
+              const res = await apiPost("probe_agent", { agent_id: id });
+              const text = `${res.latency_ms}ms · ${res.pending_summary}`;
+              probeResults.set(id, { reachable: true, text });
+              showToast(`连通正常（${text}）`);
+            } catch (err) {
+              probeResults.set(id, { reachable: false, text: "不可达" });
+              showToast("探测失败：" + err.message);
+            } finally {
+              renderAgents();
+            }
+          });
+        });
+      }
+
+      function allSessionsMerged() {
+        const list = ((serverData && serverData.sessions) || []).slice();
+        const seen = new Set(list.map((s) => s.umo));
+        const extra = [...draft.allowed_umos, ...draft.forward_umos];
+        for (const umo of extra) {
+          if (seen.has(umo)) continue;
+          seen.add(umo);
+          const parts = umo.split(":");
+          const adapter = parts[0] || "custom";
+          const mtype = (parts[1] || "").toLowerCase();
+          let chat_type = "other", chat_label = parts[1] || "自定义";
+          if (mtype.includes("channel") || mtype.includes("guild")) {
+            chat_type = "channel"; chat_label = "频道";
+          } else if (mtype.includes("group")) {
+            chat_type = "group"; chat_label = "群聊";
+          } else if (mtype.includes("friend") || mtype.includes("private")) {
+            chat_type = "private"; chat_label = "私聊";
+          }
+          list.unshift({
+            umo,
+            adapter,
+            chat_type,
+            chat_label,
+            target_id: parts.slice(2).join(":") || umo,
+            title: "手动添加",
+            updated_at: "",
+            from_db: false,
+          });
+        }
+        return list;
+      }
+
+      function buildSessionCardHtml(s) {
+        const isAllowed = draft.allowed_umos.has(s.umo);
+        const isForward = draft.forward_umos.has(s.umo);
+        const typeCls = s.chat_type === "group" || s.chat_type === "channel" ? "purple" : (s.chat_type === "private" ? "accent" : "muted");
+        const cardCls = isForward ? "forward" : (isAllowed ? "allowed" : "");
+        const displayTitle = s.title ? `${s.title} (${s.target_id})` : s.target_id;
+        return `
+          <div class="item-card ${cardCls}">
+            <div class="card-top">
+              <div style="min-width:0;flex:1;">
+                <div class="card-name">
+                  <span class="badge ${typeCls}">${escapeHtml(s.chat_label)}</span>
+                  <span title="${escapeHtml(displayTitle)}" style="overflow:hidden;text-overflow:ellipsis;">${escapeHtml(displayTitle)}</span>
+                </div>
+                <div class="card-meta" title="${escapeHtml(s.umo)}">${escapeHtml(s.umo)}</div>
+              </div>
+              ${s.updated_at ? `<span class="badge muted">${escapeHtml(s.updated_at)}</span>` : ""}
+            </div>
+            <div class="card-actions">
+              <button type="button" class="sm ${isAllowed ? "ok-btn" : ""}" data-sact="toggle-allow" data-umo="${escapeHtml(s.umo)}">
+                ${isAllowed ? "✓ 已放行白名单" : "放行白名单"}
+              </button>
+              <button type="button" class="sm ${isForward ? "purple-btn" : ""}" data-sact="toggle-fwd" data-umo="${escapeHtml(s.umo)}">
+                ${isForward ? "✓ 已全量转发" : "全量转发"}
+              </button>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderSessions() {
+        const all = allSessionsMerged();
+        const adapterCounts = new Map();
+        for (const s of all) {
+          adapterCounts.set(s.adapter, (adapterCounts.get(s.adapter) || 0) + 1);
+        }
+        if (activeAdapter !== "all" && !adapterCounts.has(activeAdapter)) {
+          activeAdapter = "all";
+        }
+
+        const pillsWrap = $("adapterPills");
+        const adapterButtons = [
+          `<button class="pill ${activeAdapter === "all" ? "active" : ""}" data-adapter="all" type="button">全部适配器 (${all.length})</button>`,
+          ...[...adapterCounts.entries()].map(([ad, cnt]) =>
+            `<button class="pill ${activeAdapter === ad ? "active" : ""}" data-adapter="${escapeHtml(ad)}" type="button">${escapeHtml(ad)} (${cnt})</button>`
+          ),
+        ];
+        pillsWrap.innerHTML = adapterButtons.join("");
+        pillsWrap.querySelectorAll("button[data-adapter]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            activeAdapter = btn.dataset.adapter || "all";
+            renderSessions();
+          });
+        });
+
+        const q = sessionSearch.trim().toLowerCase();
+        const filtered = all.filter((s) => {
+          if (activeAdapter !== "all" && s.adapter !== activeAdapter) return false;
+          if (sessionTypeFilter === "group" && s.chat_type !== "group" && s.chat_type !== "channel") return false;
+          if (sessionTypeFilter === "private" && s.chat_type !== "private") return false;
+          if (sessionTypeFilter === "allowed" && !draft.allowed_umos.has(s.umo)) return false;
+          if (sessionTypeFilter === "forward" && !draft.forward_umos.has(s.umo)) return false;
+          if (q && !`${s.umo} ${s.adapter} ${s.target_id} ${s.title || ""}`.toLowerCase().includes(q)) return false;
+          return true;
+        });
+
+        const container = $("sessionsContainer");
+        if (!filtered.length) {
+          container.innerHTML = `<div class="empty">当前筛选条件下没有会话。你可以切换上方筛选，或在输入框手动添加群聊/频道 UMO。</div>`;
+          return;
+        }
+
+        if (activeAdapter !== "all" || adapterCounts.size <= 1) {
+          container.innerHTML = `<div class="grid-cards">${filtered.map(buildSessionCardHtml).join("")}</div>`;
+        } else {
+          const grouped = new Map();
+          for (const s of filtered) {
+            if (!grouped.has(s.adapter)) grouped.set(s.adapter, []);
+            grouped.get(s.adapter).push(s);
+          }
+          const htmlParts = [];
+          for (const [ad, items] of grouped.entries()) {
+            const isCollapsed = collapsedAdapters.has(ad);
+            const showAll = expandedAdapterLimits.has(ad) || Boolean(q);
+            const limit = 6;
+            const visibleItems = showAll ? items : items.slice(0, limit);
+            const hiddenCnt = items.length - visibleItems.length;
+            const grpCnt = items.filter((x) => x.chat_type === "group" || x.chat_type === "channel").length;
+            const priCnt = items.filter((x) => x.chat_type === "private").length;
+            htmlParts.push(`
+              <div class="adapter-group">
+                <div class="adapter-head" data-toggle-adapter="${escapeHtml(ad)}">
+                  <div class="adapter-title">
+                    <span>${isCollapsed ? "▸" : "▾"} ${escapeHtml(ad)}</span>
+                    <span class="badge muted">${items.length} 个会话</span>
+                    ${grpCnt ? `<span class="badge purple">群/频道 ${grpCnt}</span>` : ""}
+                    ${priCnt ? `<span class="badge">私聊 ${priCnt}</span>` : ""}
+                  </div>
+                  <span style="font-size:12px;color:var(--text-muted);">${isCollapsed ? "点击展开" : "点击收起"}</span>
+                </div>
+                <div class="adapter-body ${isCollapsed ? "collapsed" : ""}">
+                  <div class="grid-cards" style="margin-bottom:${hiddenCnt > 0 ? "8px" : "0"};">
+                    ${visibleItems.map(buildSessionCardHtml).join("")}
+                  </div>
+                  ${hiddenCnt > 0 ? `<button type="button" class="sm" data-expand-adapter="${escapeHtml(ad)}">展开其余 ${hiddenCnt} 个会话</button>` : ""}
+                </div>
+              </div>
+            `);
+          }
+          container.innerHTML = htmlParts.join("");
+        }
+
+        container.querySelectorAll("[data-toggle-adapter]").forEach((el) => {
+          el.addEventListener("click", () => {
+            const ad = el.dataset.toggleAdapter;
+            if (collapsedAdapters.has(ad)) collapsedAdapters.delete(ad);
+            else collapsedAdapters.add(ad);
+            renderSessions();
+          });
+        });
+
+        container.querySelectorAll("[data-expand-adapter]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            expandedAdapterLimits.add(btn.dataset.expandAdapter);
+            renderSessions();
+          });
+        });
+
+        container.querySelectorAll("button[data-sact='toggle-allow']").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const umo = btn.dataset.umo;
+            if (draft.allowed_umos.has(umo)) draft.allowed_umos.delete(umo);
+            else draft.allowed_umos.add(umo);
+            setDirty(true);
+            renderKPIs();
+            renderSessions();
+          });
+        });
+
+        container.querySelectorAll("button[data-sact='toggle-fwd']").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const umo = btn.dataset.umo;
+            if (draft.forward_umos.has(umo)) draft.forward_umos.delete(umo);
+            else draft.forward_umos.add(umo);
+            setDirty(true);
+            renderKPIs();
+            renderSessions();
+          });
+        });
+      }
+
+      function renderTasks() {
+        const tbody = $("tasksTableBody");
+        const active = (serverData && serverData.active_tasks) || [];
+        const recent = (serverData && serverData.recent_tasks) || [];
+        const merged = [];
+        const seen = new Set();
+        for (const r of [...active, ...recent]) {
+          if (seen.has(r.short_id)) continue;
+          seen.add(r.short_id);
+          merged.push(r);
+        }
+        if (!merged.length) {
+          tbody.innerHTML = `<tr><td colspan="8" class="empty">暂无在途或历史投递记录</td></tr>`;
+          return;
+        }
+        tbody.innerHTML = merged.map((t) => {
+          const stCls = t.active ? "warn" : (t.status === "done" || t.status === "completed" ? "ok" : "danger");
+          const prog = t.progress_stage
+            ? `${t.progress_stage}${t.progress_percent != null ? ` (${t.progress_percent}%)` : ""}`
+            : (t.preview || "-");
+          const sec = t.elapsed_seconds >= 60
+            ? `${Math.floor(t.elapsed_seconds / 60)}m ${t.elapsed_seconds % 60}s`
+            : `${t.elapsed_seconds}s`;
+          return `
+            <tr>
+              <td class="mono">#${escapeHtml(t.short_id)}</td>
+              <td><strong>${escapeHtml(t.agent_name || "-")}</strong></td>
+              <td class="mono" style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(t.umo)}">${escapeHtml(t.umo)}</td>
+              <td style="max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(prog)}">${escapeHtml(prog)}</td>
+              <td><span class="badge muted">${escapeHtml(t.delivery_mode || "-")}</span></td>
+              <td><span class="badge ${stCls}">${escapeHtml(t.status || "-")}</span></td>
+              <td class="mono">${escapeHtml(sec)}</td>
+              <td>
+                ${t.active ? `<button type="button" class="sm danger-btn" data-cancel-task="${escapeHtml(t.short_id)}">取消</button>` : "-"}
+              </td>
+            </tr>
+          `;
+        }).join("");
+
+        tbody.querySelectorAll("button[data-cancel-task]").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            const tid = btn.dataset.cancelTask;
+            btn.disabled = true;
+            try {
+              const res = await apiPost("cancel_task", { task_id: tid });
+              if (res && res.overview) {
+                serverData = res.overview;
+                renderAll(false);
+              }
+              showToast(`已取消任务 #${tid}`);
+            } catch (err) {
+              showToast("取消失败：" + err.message);
+              btn.disabled = false;
+            }
+          });
+        });
+      }
+
+      function renderAll(resetDraft) {
+        if (!serverData) return;
+        if (resetDraft) {
+          loadDraftFromServer(serverData);
+          fillSettingsForm(serverData);
+        }
+        renderKPIs();
+        renderAgents();
+        renderSessions();
+        renderTasks();
+      }
+
+      function unwrapResp(resp) {
+        if (resp && typeof resp === "object") {
+          if (resp.status === "error") {
+            throw new Error(resp.message || "操作失败");
+          }
+          if (resp.status === "ok" && resp.data !== undefined) {
+            return resp.data;
+          }
+        }
+        return resp;
+      }
+
+      async function apiGet(path) {
+        const resp = await bridge.apiGet(path, {});
+        return unwrapResp(resp);
+      }
+
+      async function apiPost(path, body) {
+        const resp = await bridge.apiPost(path, body || {});
+        return unwrapResp(resp);
+      }
+
+      async function fetchOverview(forceRescan) {
+        const btn = $("btnRescan");
+        btn.disabled = true;
+        showBanner("", "");
+        try {
+          const data = forceRescan
+            ? await apiPost("rescan", {})
+            : await apiGet("overview");
+          serverData = data;
+          renderAll(!draft.dirty);
+          if (forceRescan) showToast("已重新检测 OpenBot 助手与本地会话");
+        } catch (err) {
+          showBanner("加载桥接数据失败：" + err.message, "error");
+        } finally {
+          btn.disabled = false;
+        }
+      }
+
+      async function saveSelection() {
+        const btn = $("btnSaveSel");
+        btn.disabled = true;
+        try {
+          const payload = {
+            target_agent: draft.target_agent,
+            only_admin: draft.only_admin,
+            forward_all: draft.forward_all,
+            forward_group_require_at: draft.forward_group_require_at,
+            allowed_umos: [...draft.allowed_umos],
+            forward_umos: [...draft.forward_umos],
+            allowed_sender_ids: parseList($("txtAllowedSenders").value),
+            routing_hint: $("txtRoutingHint").value.trim(),
+            enable_subagent_tools: $("chkSubagentTools").checked,
+          };
+          serverData = await apiPost("save_selection", payload);
+          renderAll(true);
+          showToast("助手与会话选择已保存生效");
+        } catch (err) {
+          showToast("保存失败：" + err.message);
+        } finally {
+          btn.disabled = false;
+        }
+      }
+
+      async function saveSettings() {
+        const btn = $("btnSaveSettings");
+        btn.disabled = true;
+        try {
+          const payload = {
+            bridge_general: {
+              sync_push_to_context: $("chkSyncContext").checked,
+              max_all_targets: Number($("numMaxAll").value || 0),
+              max_concurrent_per_umo: Number($("numMaxConcurrent").value || 0),
+              dedup_window_seconds: Number($("numDedup").value || 0),
+              user_cooldown_seconds: Number($("numCooldown").value || 0),
+            },
+            subagent: {
+              async_delivery_mode: $("selDeliveryMode").value,
+              relay_fallback_to_direct: $("chkRelayFallback").checked,
+              sync_timeout_seconds: Number($("numSyncTimeout").value || 90),
+            },
+            batcher: {
+              batch_window_seconds: Number($("numBatchWindow").value || 12),
+              quiet_hours_enabled: $("chkQuietEnabled").checked,
+              quiet_hours_range: $("txtQuietRange").value.trim() || "23:30-08:00",
+              quiet_hours_exempt_urgent: $("chkQuietExempt").checked,
+            },
+            progress: {
+              enable_progress: $("chkProgressEnabled").checked,
+              progress_notify_enabled: $("chkProgressNotify").checked,
+              progress_notify_min_interval: Number($("numProgressInterval").value || 60),
+            },
+            inbound: {
+              enable_reference: $("chkInRef").checked,
+              enable_media: $("chkInMedia").checked,
+              enable_history: $("chkInHistory").checked,
+            },
+          };
+          serverData = await apiPost("save_settings", payload);
+          fillSettingsForm(serverData);
+          renderKPIs();
+          renderTasks();
+          showToast("桥接策略设置已保存生效");
+        } catch (err) {
+          showToast("保存策略失败：" + err.message);
+        } finally {
+          btn.disabled = false;
+        }
+      }
+
+      function bindUI() {
+        const guideBox = $("guideBox");
+        if (guideBox) {
+          guideBox.addEventListener("toggle", () => {
+            const gt = $("guideToggleText");
+            if (gt) gt.textContent = guideBox.open ? "收起指引 ▴" : "展开查看 ▾";
+          });
+          const summary = guideBox.querySelector("summary");
+          if (summary) {
+            summary.addEventListener("click", () => {
+              guideBox.dataset.userToggled = "1";
+            });
+          }
+        }
+
+        document.querySelectorAll(".tab").forEach((tab) => {
+          tab.addEventListener("click", () => {
+            document.querySelectorAll(".tab").forEach((t) => t.classList.remove("active"));
+            document.querySelectorAll(".panel").forEach((p) => p.classList.remove("active"));
+            tab.classList.add("active");
+            $("tab-" + tab.dataset.tab).classList.add("active");
+          });
+        });
+
+        $("agentSearch").addEventListener("input", (e) => {
+          agentSearch = e.target.value || "";
+          renderAgents();
+        });
+        $("btnClearTarget").addEventListener("click", () => {
+          draft.target_agent = "";
+          $("txtTargetAgentManual").value = "";
+          setDirty(true);
+          renderKPIs();
+          renderAgents();
+          showToast("已清空默认助手，记得点保存");
+        });
+        $("txtTargetAgentManual").addEventListener("input", (e) => {
+          draft.target_agent = (e.target.value || "").trim();
+          setDirty(true);
+          renderKPIs();
+          renderAgents();
+        });
+        $("txtRoutingHint").addEventListener("input", () => setDirty(true));
+        $("chkSubagentTools").addEventListener("change", (e) => {
+          draft.enable_subagent_tools = e.target.checked;
+          setDirty(true);
+        });
+
+        $("chkOnlyAdmin").addEventListener("change", (e) => {
+          draft.only_admin = e.target.checked;
+          setDirty(true);
+        });
+        $("chkForwardAll").addEventListener("change", (e) => {
+          draft.forward_all = e.target.checked;
+          setDirty(true);
+        });
+        $("chkGroupRequireAt").addEventListener("change", (e) => {
+          draft.forward_group_require_at = e.target.checked;
+          setDirty(true);
+        });
+        $("txtAllowedSenders").addEventListener("input", () => setDirty(true));
+
+        $("btnAddAllowedUmo").addEventListener("click", () => {
+          const v = ($("txtCustomUmo").value || "").trim();
+          if (!v) return;
+          draft.allowed_umos.add(v);
+          $("txtCustomUmo").value = "";
+          setDirty(true);
+          renderKPIs();
+          renderSessions();
+          showToast("已加入白名单草稿，记得点保存");
+        });
+        $("btnAddForwardUmo").addEventListener("click", () => {
+          const v = ($("txtCustomUmo").value || "").trim();
+          if (!v) return;
+          draft.forward_umos.add(v);
+          $("txtCustomUmo").value = "";
+          setDirty(true);
+          renderKPIs();
+          renderSessions();
+          showToast("已加入全量转发草稿，记得点保存");
+        });
+
+        $("sessionSearch").addEventListener("input", (e) => {
+          sessionSearch = e.target.value || "";
+          renderSessions();
+        });
+        document.querySelectorAll("#sessionTypePills .pill").forEach((pill) => {
+          pill.addEventListener("click", () => {
+            document.querySelectorAll("#sessionTypePills .pill").forEach((p) => p.classList.remove("active"));
+            pill.classList.add("active");
+            sessionTypeFilter = pill.dataset.stype || "all";
+            renderSessions();
+          });
+        });
+
+        $("btnRescan").addEventListener("click", () => fetchOverview(true));
+        $("btnRefreshTasks").addEventListener("click", () => fetchOverview(false));
+        $("btnSaveSel").addEventListener("click", saveSelection);
+        $("btnReset").addEventListener("click", () => {
+          if (serverData) renderAll(true);
+        });
+        $("btnSaveSettings").addEventListener("click", saveSettings);
+      }
+
+      async function boot() {
+        bindUI();
+        bridge = window.AstrBotPluginView || window.AstrBotPluginPage;
+        if (!bridge || typeof bridge.apiGet !== "function") {
+          showBanner("未检测到 AstrBot 插件视图通道，请在 AstrBot WebUI「扩展功能 → OpenBot 桥接面板」中打开。", "error");
+          return;
+        }
+        try {
+          if (typeof bridge.ready === "function") await bridge.ready();
+          if (typeof bridge.getContext === "function") {
+            const ctx = bridge.getContext();
+            if (ctx && typeof ctx.isDark === "boolean") {
+              document.documentElement.setAttribute("data-theme", ctx.isDark ? "dark" : "light");
+            }
+          }
+          if (typeof bridge.onContextChange === "function") {
+            bridge.onContextChange((ctx) => {
+              if (ctx && typeof ctx.isDark === "boolean") {
+                document.documentElement.setAttribute("data-theme", ctx.isDark ? "dark" : "light");
+              }
+            });
+          }
+        } catch (_) {}
+        await fetchOverview(false);
+      }
+
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", boot, { once: true });
+      } else {
+        boot();
+      }
+    })();
+  </script>
+</body>
+</html>

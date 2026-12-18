@@ -72,6 +72,7 @@ except ImportError:  # pragma: no cover - 老版本 AstrBot
 from .bridge.batcher import quiet_degraded
 from .bridge.callback import CallbackServer, _SyntheticEvent
 from .bridge.client import OpenBotClient, pending_summary
+from .bridge.dashboard import BridgeDashboardService
 from .bridge.inbound import InboundBuilder
 from .bridge.relay import RelayDispatcher, default_delivery_mode
 from .bridge.tasks import TaskManager, TaskRecord
@@ -191,6 +192,8 @@ class OpenBotBridgePlugin(Star):
         self._ctx_sync_seen: dict[tuple[str, str], float] = {}
         self._ctx_sync_window = 60.0
         self.callback = CallbackServer(self, self.client, self.tasks, self._cfg, VERSION)
+        self.dashboard = BridgeDashboardService(self)
+        self._register_web_apis()
 
         try:
             asyncio.get_running_loop()
@@ -1787,6 +1790,132 @@ class OpenBotBridgePlugin(Star):
         lines.append("权限：" + ("仅管理员" if only_admin else "非管理员也可用"))
         lines.append(f"在途任务：{len(self.tasks.active_records())} 个 · 近 1 小时投递 {self.tasks.hour_deliveries()} 次")
         return "\n".join(lines)
+
+    # ------------------------------------------------------------------
+    # WebUI 独立可视化管理面板（v1.8.0）
+    # ------------------------------------------------------------------
+    def _register_web_apis(self) -> None:
+        register_api = getattr(self.context, "register_web_api", None)
+        if not callable(register_api):
+            return
+        routes = [
+            (
+                f"/{PLUGIN_NAME}/overview",
+                self._web_api_overview,
+                ["GET"],
+                "获取 OpenBot 桥接助手、会话与任务概览",
+            ),
+            (
+                f"/{PLUGIN_NAME}/rescan",
+                self._web_api_rescan,
+                ["POST"],
+                "强制刷新本机 OpenBot 助手与会话列表",
+            ),
+            (
+                f"/{PLUGIN_NAME}/save_selection",
+                self._web_api_save_selection,
+                ["POST"],
+                "保存默认目标助手、白名单与全量转发会话",
+            ),
+            (
+                f"/{PLUGIN_NAME}/save_settings",
+                self._web_api_save_settings,
+                ["POST"],
+                "保存回传方式、免打扰、进度心跳与限流策略",
+            ),
+            (
+                f"/{PLUGIN_NAME}/probe_agent",
+                self._web_api_probe_agent,
+                ["POST"],
+                "探测指定 OpenBot 助手连通性与待办状态",
+            ),
+            (
+                f"/{PLUGIN_NAME}/cancel_task",
+                self._web_api_cancel_task,
+                ["POST"],
+                "取消指定在途任务",
+            ),
+        ]
+        for route, handler, methods, desc in routes:
+            try:
+                register_api(route, handler, methods, desc)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("[openbot-bridge] 注册 WebUI 接口 %s 失败：%s", route, exc)
+
+    @staticmethod
+    async def _read_web_json() -> dict[str, Any]:
+        import inspect
+
+        for mod_path, attr in (
+            ("astrbot.dashboard.plugin_request", "request"),
+            ("quart", "request"),
+        ):
+            try:
+                mod = __import__(mod_path, fromlist=[attr])
+                req = getattr(mod, attr, None)
+                if req is None:
+                    continue
+                get_json = getattr(req, "get_json", None) or getattr(req, "json", None)
+                if callable(get_json):
+                    try:
+                        data = get_json(silent=True)
+                    except TypeError:
+                        data = get_json()
+                    if inspect.isawaitable(data):
+                        data = await data
+                    if isinstance(data, dict):
+                        return data
+            except Exception:  # noqa: BLE001
+                continue
+        return {}
+
+    async def _web_api_overview(self) -> dict[str, Any]:
+        try:
+            data = await self.dashboard.build_overview(force_refresh_agents=False)
+            return {"status": "ok", "data": data}
+        except Exception as exc:  # noqa: BLE001
+            return {"status": "error", "message": f"加载桥接概览失败：{exc}"}
+
+    async def _web_api_rescan(self) -> dict[str, Any]:
+        try:
+            data = await self.dashboard.build_overview(force_refresh_agents=True)
+            return {"status": "ok", "data": data}
+        except Exception as exc:  # noqa: BLE001
+            return {"status": "error", "message": f"重新检测失败：{exc}"}
+
+    async def _web_api_save_selection(self) -> dict[str, Any]:
+        try:
+            body = await self._read_web_json()
+            data = await self.dashboard.apply_selection_update(body)
+            return {"status": "ok", "data": data}
+        except Exception as exc:  # noqa: BLE001
+            return {"status": "error", "message": f"保存助手与会话选择失败：{exc}"}
+
+    async def _web_api_save_settings(self) -> dict[str, Any]:
+        try:
+            body = await self._read_web_json()
+            data = await self.dashboard.apply_settings_update(body)
+            return {"status": "ok", "data": data}
+        except Exception as exc:  # noqa: BLE001
+            return {"status": "error", "message": f"保存桥接策略失败：{exc}"}
+
+    async def _web_api_probe_agent(self) -> dict[str, Any]:
+        try:
+            body = await self._read_web_json()
+            agent_id = str(body.get("agent_id") or "").strip()
+            data = await self.dashboard.probe_agent(agent_id)
+            return {"status": "ok", "data": data}
+        except Exception as exc:  # noqa: BLE001
+            return {"status": "error", "message": f"探测助手失败：{exc}"}
+
+    async def _web_api_cancel_task(self) -> dict[str, Any]:
+        try:
+            body = await self._read_web_json()
+            task_id = str(body.get("task_id") or "").strip()
+            data = await self.dashboard.cancel_task(task_id)
+            return {"status": "ok", "data": data}
+        except Exception as exc:  # noqa: BLE001
+            return {"status": "error", "message": f"取消任务失败：{exc}"}
 
     async def terminate(self) -> None:
         try:

@@ -19,7 +19,7 @@ from typing import Any
 
 PLUGIN_NAME = "astrbot_plugin_openbot_bridge"
 CLIENT_MESSAGE_PREFIX = "astrbot-bridge"
-VERSION = "1.7.1"
+VERSION = "1.8.0"
 
 # 回传投递方式：
 #   relay  私信唤醒宿主主代理，由她用自己的口吻转述给用户

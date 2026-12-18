@@ -24,6 +24,7 @@ Scheme 2 (OpenAPI Slash Command Runner):
       - "relay": private relay to the host main agent to decide how to tell the user (no OpenAPI fallback).
       - "silent": silently write to the host main agent's conversation context without notifying user (no OpenAPI fallback).
   - astrbot_whisper: Dedicated tool for private messages to the host main agent (relay/silent only, never direct).
+  - astrbot_host_chat: Synchronous direct chat with the host main agent (returns reply text to OpenBot without sending to IM).
   - astrbot_reload_plugin: Whitelist-only single-plugin hot reload via POST /api/v1/plugins/reload
     (requires ASTRBOT_API_KEY with plugin scope; never exposes disable/uninstall/restart).
 """
@@ -1020,6 +1021,72 @@ async def astrbot_whisper(
         relay_hint=relay_hint,
         urgent=urgent,
     )
+
+
+@mcp.tool()
+async def astrbot_host_chat(
+    umo: str,
+    message: str,
+    channel_name: str = "",
+    sender_name: str = "",
+    recent_context: str = "",
+    allow_tools: bool = False,
+    persist_history: bool = False,
+) -> str:
+    """同步请 AstrBot 宿主主代理以真实人格和当前会话记忆回复一条消息，直接返回正文且不发到 IM/QQ。
+
+    专用于 OpenBot 群聊/频道中的宿主分身直连本体场景：
+      - 绝不向 QQ/IM 发出任何消息；
+      - 默认只读宿主当前会话历史（persist_history=False），不污染原 1对1 聊天历史与前缀缓存；
+      - 默认纯人格对话模式（allow_tools=False），响应快、省额度；
+      - 仅走本机回调 POST /v1/host/chat，回调不可用时直接返回错误，绝不降级 OpenAPI。
+
+    Args:
+        umo: 宿主目标会话 UMO（用于加载对应人格与对话上下文，如 'aiocqhttp:FriendMessage:100001'）
+        message: 需要宿主回复的当前消息正文（必填）
+        channel_name: 可选，所在 OpenBot 群聊/频道名称（如 '协作群'、'闲聊'）
+        sender_name: 可选，当前发言者名称（如 '用户' 或伙伴名）
+        recent_context: 可选，群聊近期几轮上下文摘要，帮助宿主衔接话题
+        allow_tools: 可选，是否允许宿主调用只读记忆/知识库搜索工具（默认 False）
+        persist_history: 可选，是否将本轮群聊写入宿主原 IM 对话历史（默认 False）
+    """
+    target_umo = (umo or os.environ.get("OPENBOT_DEFAULT_HOST_UMO", "")).strip()
+    msg_text = (message or "").strip()
+    if not target_umo:
+        return "umo 不能为空（需指定要直连的宿主会话 UMO）。"
+    if not msg_text:
+        return "message 不能为空。"
+
+    body: dict[str, Any] = {
+        "umo": target_umo,
+        "message": msg_text,
+        "channel_name": (channel_name or "").strip(),
+        "sender_name": (sender_name or "").strip(),
+        "recent_context": (recent_context or "").strip(),
+        "allow_tools": bool(allow_tools),
+        "persist_history": bool(persist_history),
+    }
+
+    try:
+        status, data = await _callback_request(
+            "POST", "/v1/host/chat", json_body=body, timeout_s=130.0
+        )
+    except (FileNotFoundError, RuntimeError, aiohttp.ClientError, OSError) as exc:
+        return (
+            f"本地回调不可用（{type(exc).__name__}），无法直连宿主本体。"
+            "请确认 AstrBot 正在运行且 OpenBot Bridge 已重载到最新版本并开启反向工具回调。"
+        )
+
+    if status == 200 and isinstance(data, dict) and data.get("status") == "ok":
+        if data.get("silent"):
+            return "[NO_REPLY]"
+        reply = str(data.get("reply") or "").strip()
+        return reply if reply else "[NO_REPLY]"
+
+    err = data.get("error") if isinstance(data, dict) else data
+    if status == 503:
+        return f"宿主当前正忙（HTTP 503）：{err}"
+    return f"直连宿主本体失败（HTTP {status}）：{err}"
 
 
 @mcp.tool()

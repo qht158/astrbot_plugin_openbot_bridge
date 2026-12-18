@@ -209,6 +209,7 @@ class CallbackServer:
             )
             app.router.add_get("/health", self._limited(self._handle_health))
             app.router.add_post("/v1/im/send", self._limited(self._handle_im_send))
+            app.router.add_post("/v1/host/chat", self._limited(self._handle_host_chat))
             app.router.add_post(
                 "/v1/tasks/{task_id}/progress",
                 self._limited(self._handle_task_progress),
@@ -596,6 +597,130 @@ class CallbackServer:
         return web.json_response(
             resp_body,
             status=200 if ok else 502,
+        )
+
+    # ------------------------------------------------------------------
+    # 宿主同步群聊直连（v1.7.2）
+    # ------------------------------------------------------------------
+    async def _handle_host_chat(self, request: web.Request) -> web.Response:
+        """同步请宿主主代理按真实人格与记忆回复一条 OpenBot 群聊消息，不发 IM。"""
+        if not self._check_auth(request):
+            return self._unauthorized()
+        body = await self._read_json(request)
+        umo = str(body.get("umo") or "").strip()
+        message = body.get("message")
+        if not umo:
+            return web.json_response(
+                {"status": "error", "error": "umo 不能为空。"}, status=400
+            )
+        if not isinstance(message, str) or not message.strip():
+            return web.json_response(
+                {"status": "error", "error": "message 必须是非空字符串。"},
+                status=400,
+            )
+
+        channel_name = body.get("channel_name", "")
+        if channel_name is None:
+            channel_name = ""
+        if not isinstance(channel_name, str):
+            return web.json_response(
+                {"status": "error", "error": "channel_name 必须是字符串。"},
+                status=400,
+            )
+
+        sender_name = body.get("sender_name", "")
+        if sender_name is None:
+            sender_name = ""
+        if not isinstance(sender_name, str):
+            return web.json_response(
+                {"status": "error", "error": "sender_name 必须是字符串。"},
+                status=400,
+            )
+
+        recent_context = body.get("recent_context", "")
+        if recent_context is None:
+            recent_context = ""
+        if not isinstance(recent_context, str):
+            return web.json_response(
+                {"status": "error", "error": "recent_context 必须是字符串。"},
+                status=400,
+            )
+
+        allow_tools = body.get("allow_tools", False)
+        if not isinstance(allow_tools, bool):
+            return web.json_response(
+                {"status": "error", "error": "allow_tools 必须是布尔值。"},
+                status=400,
+            )
+
+        persist_history = body.get("persist_history", False)
+        if not isinstance(persist_history, bool):
+            return web.json_response(
+                {"status": "error", "error": "persist_history 必须是布尔值。"},
+                status=400,
+            )
+
+        relay = getattr(self.plugin, "relay", None)
+        ask_fn = getattr(relay, "ask", None)
+        if not callable(ask_fn):
+            return web.json_response(
+                {"status": "error", "error": "当前桥接插件未启用宿主同步对话能力。"},
+                status=501,
+            )
+
+        started = time.perf_counter()
+        try:
+            outcome = await ask_fn(
+                umo,
+                message.strip(),
+                channel_name=channel_name.strip(),
+                sender_name=sender_name.strip(),
+                recent_context=recent_context.strip(),
+                allow_tools=allow_tools,
+                persist_history=persist_history,
+            )
+        except Exception as exc:  # noqa: BLE001
+            audit_log(
+                "host.chat",
+                target=umo,
+                params=body,
+                status="error",
+                elapsed_ms=(time.perf_counter() - started) * 1000,
+            )
+            return web.json_response(
+                {"status": "error", "umo": umo, "error": str(exc)}, status=500
+            )
+
+        ok = bool(getattr(outcome, "ok", False))
+        busy = bool(getattr(outcome, "busy", False))
+        audit_log(
+            "host.chat",
+            target=umo,
+            params=body,
+            status="ok" if ok else "error",
+            elapsed_ms=(time.perf_counter() - started) * 1000,
+        )
+        if not ok:
+            return web.json_response(
+                {
+                    "status": "error",
+                    "umo": umo,
+                    "busy": busy,
+                    "error": str(getattr(outcome, "error", "") or "宿主回复失败"),
+                },
+                status=503 if busy else 502,
+            )
+
+        return web.json_response(
+            {
+                "status": "ok",
+                "umo": umo,
+                "reply": str(getattr(outcome, "reply", "") or ""),
+                "chars": int(getattr(outcome, "characters", 0) or 0),
+                "persisted": bool(getattr(outcome, "persisted", False)),
+                "silent": bool(getattr(outcome, "silent", False)),
+            },
+            status=200,
         )
 
     # ------------------------------------------------------------------
