@@ -2,141 +2,385 @@
   "bridge_general": {
     "description": "桥接基本设置",
     "type": "object",
-    "hint": "OpenBot 与 AstrBot 之间的消息转发设置。",
+    "hint": "OpenBot 与 AstrBot 之间的消息转发与访问控制。推荐使用左侧「扩展功能 → OpenBot 桥接面板」可视化点选助手、群聊白名单与全量转发。",
     "items": {
       "target_agent": {
         "type": "string",
-        "description": "目标智能体",
+        "description": "默认目标智能体",
         "hint": "智能体名称或 ID。留空则自动选择唯一可用智能体；有多个可用时会提示用 /ask @名字 指定，不会乱发。",
         "default": ""
       },
       "only_admin": {
         "type": "bool",
         "description": "仅管理员可用",
-        "hint": "默认只有 AstrBot 管理员能用这个命令。关掉后，若两个白名单都为空，则所有会话都能用。",
+        "obvious_hint": true,
+        "hint": "默认只有 AstrBot 管理员能用 /ask。关掉后，若两个白名单都为空，则所有会话都能使用。",
         "default": true
       },
       "allowed_sender_ids": {
         "type": "list",
-        "description": "允许的发送者 ID",
-        "hint": "白名单。填 QQ 号或其他平台的用户 ID，命中即可使用，不受 only_admin 限制。",
+        "description": "允许的发送者 ID 白名单",
+        "hint": "填 QQ 号或其他平台的用户 ID，命中即可使用，不受「仅管理员可用」限制。",
         "default": []
       },
       "allowed_umos": {
         "type": "list",
-        "description": "允许的会话 UMO",
-        "hint": "白名单。UMO 格式 platform_name:message_type:session_id，命中该会话即可使用。",
+        "description": "允许的会话 UMO 白名单",
+        "hint": "UMO 格式 platform_name:message_type:session_id，命中该会话即可使用。",
         "default": []
       },
       "forward_all": {
         "type": "bool",
-        "description": "全部转发",
-        "hint": "开启后，来自下列会话的所有普通消息都会转给 OpenBot，不再由 AstrBot 自己的大模型回答。以 / 开头的命令不会转发。",
+        "description": "启用全量消息转发",
+        "obvious_hint": true,
+        "hint": "开启后，来自下方指定会话的所有普通消息都会转给 OpenBot，不再由 AstrBot 主模型直接回答。以 / 开头的命令不会转发。",
         "default": false
       },
       "forward_umos": {
         "type": "list",
         "description": "需要全部转发的会话 UMO",
         "hint": "UMO 格式 platform_name:message_type:session_id，例如 aiocqhttp:FriendMessage:123456。",
-        "default": []
+        "default": [],
+        "condition": {
+          "forward_all": true
+        }
       },
       "forward_group_require_at": {
         "type": "bool",
         "description": "群聊必须 @ 才转发",
-        "hint": "开启后，群聊里的普通消息只有 @ 了机器人才会转给 OpenBot，避免群聊刷屏。私聊不受影响。",
-        "default": true
-      },
-      "max_all_targets": {
-        "type": "int",
-        "description": "/ask all 最多几个助手",
-        "hint": "防止一条命令把全部智能体（含高消耗）同时叫起来。默认 3；填 0 表示不限制（仅管理员可用 /ask all）。",
-        "default": 3
-      },
-      "user_cooldown_seconds": {
-        "type": "int",
-        "description": "同一用户提交冷却（秒）",
-        "hint": "0 表示不限制。设成 10 可以挡住手滑连发。",
-        "default": 0
-      },
-      "max_concurrent_per_umo": {
-        "type": "int",
-        "description": "单会话并发任务上限",
-        "hint": "同一个会话同时最多挂几个在途任务。默认 3；填 0 表示不限制。",
-        "default": 3
-      },
-      "dedup_window_seconds": {
-        "type": "int",
-        "description": "重复消息去重窗口（秒）",
-        "hint": "同一会话向同一智能体重复发送相同内容时，窗口内只投递一次。默认 45 秒；填 0 关闭去重。",
-        "default": 45
+        "hint": "开启后，群聊里的普通消息只有 @ 了机器人才会转给 OpenBot，避免群聊刷屏；私聊不受影响。",
+        "default": true,
+        "condition": {
+          "forward_all": true
+        }
       },
       "sync_push_to_context": {
         "type": "bool",
-        "description": "同步到对话上下文",
-        "hint": "后台任务回传和主动推送发出后，把内容写进 AstrBot 当前对话，让大模型知道这条消息已经替它回过用户。关掉则只在 QQ 显示。",
+        "description": "回传与推送同步写入对话上下文",
+        "hint": "后台任务回传和主动推送发出后，把内容写进 AstrBot 当前对话，让主模型知道这条消息已经替它回过用户。",
         "default": true
       },
       "sync_context_max_chars": {
         "type": "int",
         "description": "单次同步最大字数",
-        "hint": "写入对话上下文的最大字符数，超出会截断并注明总字数。范围 200~8000，默认 2000。",
-        "default": 2000
+        "hint": "写入对话上下文的最大字符数，超出会截断并注明总字数（默认 2000）。",
+        "default": 2000,
+        "slider": {
+          "min": 200,
+          "max": 8000,
+          "step": 200
+        },
+        "collapsed": true,
+        "condition": {
+          "sync_push_to_context": true
+        }
+      },
+      "max_all_targets": {
+        "type": "int",
+        "description": "/ask all 最多几个助手",
+        "hint": "防止一条命令把全部智能体同时叫起来。0 表示不限制（仅管理员可用 /ask all）。",
+        "default": 3,
+        "slider": {
+          "min": 0,
+          "max": 12,
+          "step": 1
+        },
+        "collapsed": true
+      },
+      "user_cooldown_seconds": {
+        "type": "int",
+        "description": "同一用户提交冷却（秒）",
+        "hint": "0 表示不限制；设成 10 可防止手滑连发。",
+        "default": 0,
+        "slider": {
+          "min": 0,
+          "max": 120,
+          "step": 5
+        },
+        "collapsed": true
+      },
+      "max_concurrent_per_umo": {
+        "type": "int",
+        "description": "单会话并发任务上限",
+        "hint": "同一个会话同时最多挂几个在途任务。0 表示不限制。",
+        "default": 3,
+        "slider": {
+          "min": 0,
+          "max": 12,
+          "step": 1
+        },
+        "collapsed": true
+      },
+      "dedup_window_seconds": {
+        "type": "int",
+        "description": "重复消息去重窗口（秒）",
+        "hint": "同一会话向同一智能体重复发送相同内容时，窗口内只投递一次；0 关闭去重。",
+        "default": 45,
+        "slider": {
+          "min": 0,
+          "max": 300,
+          "step": 5
+        },
+        "collapsed": true
+      }
+    }
+  },
+  "subagent": {
+    "description": "子代理模式与结果回传（LLM 工具）",
+    "type": "object",
+    "hint": "让 AstrBot 主模型在日常对话中直接把复杂任务派给 OpenBot 智能体，并控制异步结果的回传方式。",
+    "items": {
+      "enable_subagent_tools": {
+        "type": "bool",
+        "description": "启用子代理工具",
+        "obvious_hint": true,
+        "hint": "开启后注册 openbot_list_agents / openbot_delegate / openbot_delegate_async / openbot_task_status 四个 LLM 工具。",
+        "default": true
+      },
+      "async_delivery_mode": {
+        "type": "string",
+        "description": "异步结果默认回传方式",
+        "obvious_hint": true,
+        "hint": "控制后台任务完成后如何交付给用户；LLM 工具调用时仍可单次覆盖。",
+        "options": [
+          "relay",
+          "direct",
+          "silent"
+        ],
+        "labels": [
+          "主代理转述（relay，自然口吻回复，推荐）",
+          "直发原文（direct，直接投递到会话）",
+          "静默留档（silent，仅写入上下文不发消息）"
+        ],
+        "default": "relay",
+        "condition": {
+          "enable_subagent_tools": true
+        }
+      },
+      "routing_hint": {
+        "type": "text",
+        "description": "子代理分工提示",
+        "hint": "可选。告诉 AstrBot 主模型什么类型的任务优先派给哪个 OpenBot 智能体。",
+        "default": "",
+        "condition": {
+          "enable_subagent_tools": true
+        }
+      },
+      "relay_fallback_to_direct": {
+        "type": "bool",
+        "description": "转述失败时改直发原文",
+        "hint": "开启后，relay 拿不到执行权或模型报错时自动退回直发原文，保证结果不丢。",
+        "default": true,
+        "condition": {
+          "enable_subagent_tools": true,
+          "async_delivery_mode": "relay"
+        }
+      },
+      "relay_hint": {
+        "type": "text",
+        "description": "私信转述补充提示",
+        "hint": "可选。每次转述唤醒都会附在报告前的额外口吻或长度要求。",
+        "default": "",
+        "collapsed": true,
+        "condition": {
+          "enable_subagent_tools": true,
+          "async_delivery_mode": "relay"
+        }
+      },
+      "relay_max_chars": {
+        "type": "int",
+        "description": "私信转述字数上限",
+        "hint": "交给主代理转述的报告正文最多带多少字，超出截断并注明总字数。",
+        "default": 4000,
+        "slider": {
+          "min": 200,
+          "max": 16000,
+          "step": 200
+        },
+        "collapsed": true,
+        "condition": {
+          "enable_subagent_tools": true,
+          "async_delivery_mode": "relay"
+        }
+      },
+      "relay_timeout_seconds": {
+        "type": "int",
+        "description": "私信转述等待上限（秒）",
+        "hint": "一轮转述唤醒最长等待时间，超时按失败处理。",
+        "default": 120,
+        "slider": {
+          "min": 15,
+          "max": 600,
+          "step": 15
+        },
+        "collapsed": true,
+        "condition": {
+          "enable_subagent_tools": true,
+          "async_delivery_mode": "relay"
+        }
+      },
+      "sync_timeout_seconds": {
+        "type": "int",
+        "description": "同步等待上限（秒）",
+        "hint": "openbot_delegate 同步等待的最长秒数（建议 ≤100）；超时自动无缝转后台继续等并推送结果。",
+        "default": 90,
+        "slider": {
+          "min": 10,
+          "max": 120,
+          "step": 5
+        },
+        "collapsed": true,
+        "condition": {
+          "enable_subagent_tools": true
+        }
+      },
+      "sync_hard_cap_seconds": {
+        "type": "int",
+        "description": "同步等待硬上限（秒）",
+        "hint": "实际同步等待不会超过此值（10~120），给 AstrBot 120 秒工具超时留出余量。",
+        "default": 100,
+        "slider": {
+          "min": 10,
+          "max": 120,
+          "step": 5
+        },
+        "collapsed": true,
+        "condition": {
+          "enable_subagent_tools": true
+        }
       }
     }
   },
   "inbound": {
-    "description": "入站上下文与媒体（v1.7.0）",
+    "description": "入站上下文与媒体附带",
     "type": "object",
-    "hint": "派单给 OpenBot 时，自动附上被引用消息、图片/GIF/文件/语音的本机路径和最近几条对话摘要。三个开关全关，或本次没有任何附加内容时，派单文本与旧版完全一致。",
+    "collapsed": true,
+    "hint": "派单给 OpenBot 时，自动附上被引用消息、图片/文件/语音的本机路径和近期对话摘要。",
     "items": {
       "enable_reference": {
         "type": "bool",
         "description": "附带被引用消息",
-        "hint": "开启后，自动提取引用消息的文字与发言人附在派单文本里。",
+        "hint": "自动提取引用消息的文字与发言人附在派单文本里。",
         "default": true
+      },
+      "max_ref_chars": {
+        "type": "int",
+        "description": "引用消息最大字数",
+        "hint": "被引用消息内容的最大字符数（默认 500）。",
+        "default": 500,
+        "slider": {
+          "min": 100,
+          "max": 2000,
+          "step": 100
+        },
+        "condition": {
+          "enable_reference": true
+        }
       },
       "enable_media": {
         "type": "bool",
         "description": "附带图片/GIF/文件/语音",
-        "hint": "开启后，自动把媒体落成本机文件并附上绝对路径，OpenBot 智能体可直接读取。下载失败只写一行提示，不阻断派单。",
+        "hint": "自动把媒体落成本机文件并附上绝对路径，供 OpenBot 直接读取；下载失败不阻断派单。",
         "default": true
+      },
+      "media_max_files": {
+        "type": "int",
+        "description": "单次最多附带媒体数",
+        "hint": "单次派单最多附带多少个媒体文件（默认 9）。",
+        "default": 9,
+        "slider": {
+          "min": 1,
+          "max": 20,
+          "step": 1
+        },
+        "condition": {
+          "enable_media": true
+        }
       },
       "enable_history": {
         "type": "bool",
         "description": "附带近期对话摘要",
-        "hint": "开启后，只读提取最近几条对话（脱敏、截断）附在派单文本里；不会新建会话、不会写对话。",
+        "hint": "只读提取最近几条脱敏对话附在派单文本里，不会新建或改写会话。",
         "default": true
       },
       "max_history_messages": {
         "type": "int",
         "description": "历史摘要条数",
-        "hint": "最近对话摘要最多取几条（只算用户与助手，跳过工具调用）。范围 1~20，默认 5。",
-        "default": 5
+        "hint": "最近对话摘要最多取几条（仅用户与助手消息，默认 5）。",
+        "default": 5,
+        "slider": {
+          "min": 1,
+          "max": 20,
+          "step": 1
+        },
+        "condition": {
+          "enable_history": true
+        }
       },
       "max_history_chars": {
         "type": "int",
         "description": "历史摘要总字数",
-        "hint": "摘要段落的总字数上限，单条也会按它折半截断。范围 200~3000，默认 800。",
-        "default": 800
-      },
-      "max_ref_chars": {
+        "hint": "摘要段落的总字数上限，单条也会折半截断（默认 800）。",
+        "default": 800,
+        "slider": {
+          "min": 200,
+          "max": 3000,
+          "step": 100
+        },
+        "condition": {
+          "enable_history": true
+        }
+      }
+    }
+  },
+  "batcher": {
+    "description": "批次合并与夜间免打扰",
+    "type": "object",
+    "collapsed": true,
+    "hint": "同时派给多个智能体的任务合并成一份汇总转述；免打扰时段内非紧急转述改为静默留档。",
+    "items": {
+      "batch_window_seconds": {
         "type": "int",
-        "description": "引用消息字数",
-        "hint": "被引用消息内容的最大字符数。范围 100~2000，默认 500。",
-        "default": 500
+        "description": "批次汇聚窗口（秒）",
+        "hint": "同批第一个任务完成后最多再等几秒汇总；整批全完成会立即汇总。",
+        "default": 12,
+        "slider": {
+          "min": 3,
+          "max": 60,
+          "step": 1
+        }
       },
-      "media_max_files": {
-        "type": "int",
-        "description": "最多附带几个媒体",
-        "hint": "单次派单最多附带多少个媒体文件。范围 1~20，默认 9。",
-        "default": 9
+      "quiet_hours_enabled": {
+        "type": "bool",
+        "description": "启用夜间免打扰",
+        "hint": "免打扰时段内非紧急的 relay 转述自动降级为静默留档，不主动推消息；/ask 直发不受影响。",
+        "default": false
+      },
+      "quiet_hours_range": {
+        "type": "string",
+        "description": "免打扰时段",
+        "hint": "格式 HH:MM-HH:MM，支持跨午夜（如 23:30-08:00）与同日（如 09:00-18:00）。",
+        "default": "23:30-08:00",
+        "condition": {
+          "quiet_hours_enabled": true
+        }
+      },
+      "quiet_hours_exempt_urgent": {
+        "type": "bool",
+        "description": "紧急任务豁免免打扰",
+        "hint": "开启后，标记为 urgent 的任务在免打扰时段照常转述。",
+        "default": true,
+        "condition": {
+          "quiet_hours_enabled": true
+        }
       }
     }
   },
   "progress": {
-    "description": "长任务进度心跳（v1.7.0）",
+    "description": "长任务进度心跳",
     "type": "object",
-    "hint": "子代理可通过回调上报进度；默认只更新任务状态，不往 QQ 刷屏。",
+    "collapsed": true,
+    "hint": "子代理可通过回调上报进度；默认只更新任务状态，不往 IM 刷屏。",
     "items": {
       "enable_progress": {
         "type": "bool",
@@ -146,129 +390,54 @@
       },
       "progress_notify_enabled": {
         "type": "bool",
-        "description": "允许进度提醒发到 QQ",
-        "hint": "开启后，子代理上报进度时带 notify=true 才会往 QQ 发一条精简进度；关闭则永远只更新状态。",
-        "default": false
+        "description": "允许进度提醒发到 IM",
+        "hint": "开启后，子代理上报进度时带 notify=true 才会往会话发一条精简进度；关闭则永远只更新状态。",
+        "default": false,
+        "condition": {
+          "enable_progress": true
+        }
       },
       "progress_notify_min_interval": {
         "type": "int",
         "description": "进度提醒最小间隔（秒）",
-        "hint": "同一任务两次进度提醒的最小间隔，防刷屏。范围 10~3600，默认 60。",
-        "default": 60
+        "hint": "同一任务两次进度提醒的最小间隔，防止刷屏。",
+        "default": 60,
+        "slider": {
+          "min": 10,
+          "max": 3600,
+          "step": 10
+        },
+        "condition": {
+          "enable_progress": true,
+          "progress_notify_enabled": true
+        }
       },
       "progress_history_limit": {
         "type": "int",
-        "description": "保留几个进度节点",
-        "hint": "每个任务保留的进度历史条数上限。范围 5~50，默认 10。",
-        "default": 10
-      }
-    }
-  },
-  "batcher": {
-    "description": "批次合并与夜间免打扰（v1.7.0）",
-    "type": "object",
-    "hint": "同时派给多个伙伴的任务合并成一份汇总转述；免打扰时段内非紧急的转述改为静默留档。",
-    "items": {
-      "batch_window_seconds": {
-        "type": "int",
-        "description": "批次汇聚窗口（秒）",
-        "hint": "同批第一个任务完成后最多再等几秒再汇总；整批全部完成会立即汇总，不受此限。范围 3~60，默认 12。",
-        "default": 12
-      },
-      "quiet_hours_enabled": {
-        "type": "bool",
-        "description": "启用夜间免打扰",
-        "hint": "开启后，免打扰时段内非紧急的 relay 转述自动降级为静默留档，不唤醒宿主主代理也不推 QQ。/ask 直发不受影响。",
-        "default": false
-      },
-      "quiet_hours_range": {
-        "type": "string",
-        "description": "免打扰时段",
-        "hint": "格式 HH:MM-HH:MM，支持跨午夜（如 23:30-08:00）与同日（如 09:00-18:00）。",
-        "default": "23:30-08:00"
-      },
-      "quiet_hours_exempt_urgent": {
-        "type": "bool",
-        "description": "紧急任务豁免",
-        "hint": "开启后，标记为 urgent 的任务在免打扰时段照常转述。",
-        "default": true
-      }
-    }
-  },
-  "subagent": {
-    "description": "子代理模式（LLM 工具）",
-    "type": "object",
-    "hint": "让 AstrBot 主模型在正常聊天里直接像调用子代理一样派发任务给 OpenBot。",
-    "items": {
-      "enable_subagent_tools": {
-        "type": "bool",
-        "description": "启用子代理工具",
-        "hint": "开启后注册 openbot_list_agents / openbot_delegate / openbot_delegate_async 三个 LLM 工具。",
-        "default": true
-      },
-      "sync_timeout_seconds": {
-        "type": "int",
-        "description": "同步等待上限（秒）",
-        "hint": "openbot_delegate 同步等待子代理的最长秒数（建议 ≤100，避免触发 AstrBot 120 秒工具超时）；超时后自动无缝转后台继续等并推送结果，不会丢任务。",
-        "default": 90
-      },
-      "sync_hard_cap_seconds": {
-        "type": "int",
-        "description": "同步等待硬上限（秒）",
-        "hint": "实际同步等待不会超过这个值（10-120），给 AstrBot 框架的 120 秒工具超时留出余量。",
-        "default": 100
-      },
-      "routing_hint": {
-        "type": "string",
-        "description": "分工提示",
-        "hint": "可选。告诉 AstrBot 主模型什么任务优先派给哪个 OpenBot 子代理。",
-        "default": ""
-      },
-      "async_delivery_mode": {
-        "type": "string",
-        "description": "异步结果默认回传方式",
-        "hint": "relay=先私信唤醒宿主主代理，由她用自己的口吻转述给用户（用户看到的是宿主主代理说的话）；direct=插件直接把原文发到会话（旧行为）；silent=只写进对话上下文，绝不发消息。LLM 工具可单次覆盖。",
-        "options": [
-          "relay",
-          "direct",
-          "silent"
-        ],
-        "default": "relay"
-      },
-      "relay_fallback_to_direct": {
-        "type": "bool",
-        "description": "私信唤醒失败时改直发",
-        "hint": "开启后，relay 拿不到执行权（会话长期占用、宿主版本不支持、模型报错）时自动退回直接发送原文，保证结果不丢。关闭则只记日志并在对话里留一条“未发出”。",
-        "default": true
-      },
-      "relay_max_chars": {
-        "type": "int",
-        "description": "私信转述字数上限",
-        "hint": "交给主代理转述的报告正文最多带多少字，超出截断并注明总字数。范围 200~16000。",
-        "default": 4000
-      },
-      "relay_timeout_seconds": {
-        "type": "int",
-        "description": "私信转述等待上限（秒）",
-        "hint": "一轮私信唤醒最长等多久，超时按失败处理（可能改直发）。范围 15~600。",
-        "default": 120
-      },
-      "relay_hint": {
-        "type": "string",
-        "description": "私信转述补充提示",
-        "hint": "可选。每次私信唤醒都会附在报告前的额外要求，例如“这是代码改动，只用两句话说说效果，别贴代码”。",
-        "default": ""
+        "description": "保留进度节点数",
+        "hint": "每个任务保留的进度历史条数上限。",
+        "default": 10,
+        "slider": {
+          "min": 5,
+          "max": 50,
+          "step": 5
+        },
+        "condition": {
+          "enable_progress": true
+        }
       }
     }
   },
   "callback": {
-    "description": "反向插件工具回调（供 OpenBot 子代理调用）",
+    "description": "反向插件工具回调（供 OpenBot MCP 调用）",
     "type": "object",
+    "collapsed": true,
     "hint": "在 127.0.0.1 开启本机回调口，让 OpenBot 子代理通过 MCP 直接调用 AstrBot 其他插件工具（自动屏蔽 openbot_* 防循环）。",
     "items": {
       "enable_tool_callback": {
         "type": "bool",
         "description": "启用反向工具回调",
+        "obvious_hint": true,
         "hint": "开启后仅在本机 127.0.0.1 监听，连接信息写入 %APPDATA%\\OpenBot\\astrbot_callback。",
         "default": true
       },
@@ -276,104 +445,187 @@
         "type": "int",
         "description": "本机监听端口",
         "hint": "默认 16185；若被占用会自动换用空闲端口并更新连接文件。",
-        "default": 16185
+        "default": 16185,
+        "condition": {
+          "enable_tool_callback": true
+        }
       },
       "allow_management_ops": {
         "type": "bool",
         "description": "允许管理类回调",
-        "hint": "关闭后，回调只能查列表、调已激活工具、运行技能脚本以外的只读操作；增删改 MCP 服务、写/删技能、跑技能脚本都会被拒绝。建议只在需要时打开。",
-        "default": true
+        "hint": "关闭后，回调仅允许只读查询与调用已激活工具，禁止增删改 MCP、写/删技能与执行技能脚本。",
+        "default": true,
+        "condition": {
+          "enable_tool_callback": true
+        }
       },
       "require_delete_confirm": {
         "type": "bool",
-        "description": "删除技能需要确认",
-        "hint": "开启后，删除技能必须显式传 confirm=true，且会先备份到 plugin_data/backups/skills。",
-        "default": true
-      },
-      "tool_call_timeout_seconds": {
-        "type": "int",
-        "description": "回调工具超时（秒）",
-        "hint": "子代理通过回调调用 AstrBot 工具的最长等待时间，超时返回 504。默认 120。",
-        "default": 120
-      },
-      "skill_script_concurrency": {
-        "type": "int",
-        "description": "技能脚本并发上限",
-        "hint": "同时最多跑几个技能脚本子进程，默认 2，避免把机器拖满。",
-        "default": 2
-      },
-      "max_concurrency": {
-        "type": "int",
-        "description": "回调总并发上限",
-        "hint": "回调服务同时在处理的请求数上限，默认 16。",
-        "default": 16
-      },
-      "event_ttl_seconds": {
-        "type": "int",
-        "description": "真实事件复用有效期（秒）",
-        "hint": "子代理回调时复用最近一次真实 IM 会话上下文的时间窗，超过则用最小权限的合成事件。默认 600。",
-        "default": 600
+        "description": "删除技能需要二次确认",
+        "hint": "开启后，删除技能必须显式传 confirm=true，且会先自动备份到 plugin_data/backups/skills。",
+        "default": true,
+        "condition": {
+          "enable_tool_callback": true,
+          "allow_management_ops": true
+        }
       },
       "progress_enabled": {
         "type": "bool",
         "description": "暴露进度上报接口",
         "hint": "关闭后，POST /v1/tasks/{任务号}/progress 返回 404。",
-        "default": true
+        "default": true,
+        "condition": {
+          "enable_tool_callback": true
+        }
       },
       "blocked_tools": {
         "type": "list",
-        "description": "额外屏蔽的工具名",
-        "hint": "除 openbot_* 默认强制屏蔽外，可在这里填写不希望被 OpenBot 子代理反调的 AstrBot 工具名。",
-        "default": []
+        "description": "额外屏蔽的 AstrBot 工具名",
+        "hint": "除 openbot_* 默认强制屏蔽外，可填写不希望被 OpenBot 子代理反调的工具名。",
+        "default": [],
+        "condition": {
+          "enable_tool_callback": true
+        }
+      },
+      "tool_call_timeout_seconds": {
+        "type": "int",
+        "description": "回调工具超时（秒）",
+        "hint": "子代理通过回调调用 AstrBot 工具的最长等待时间，超时返回 504。",
+        "default": 120,
+        "slider": {
+          "min": 15,
+          "max": 600,
+          "step": 15
+        },
+        "collapsed": true,
+        "condition": {
+          "enable_tool_callback": true
+        }
+      },
+      "skill_script_concurrency": {
+        "type": "int",
+        "description": "技能脚本并发上限",
+        "hint": "同时最多跑几个技能脚本子进程，避免资源打满。",
+        "default": 2,
+        "slider": {
+          "min": 1,
+          "max": 8,
+          "step": 1
+        },
+        "collapsed": true,
+        "condition": {
+          "enable_tool_callback": true
+        }
+      },
+      "max_concurrency": {
+        "type": "int",
+        "description": "回调总并发上限",
+        "hint": "回调服务同时在处理的请求数上限。",
+        "default": 16,
+        "slider": {
+          "min": 2,
+          "max": 64,
+          "step": 2
+        },
+        "collapsed": true,
+        "condition": {
+          "enable_tool_callback": true
+        }
+      },
+      "event_ttl_seconds": {
+        "type": "int",
+        "description": "真实事件复用有效期（秒）",
+        "hint": "子代理回调时复用最近一次真实 IM 会话上下文的时间窗，超过则使用最小权限合成事件。",
+        "default": 600,
+        "slider": {
+          "min": 60,
+          "max": 3600,
+          "step": 60
+        },
+        "collapsed": true,
+        "condition": {
+          "enable_tool_callback": true
+        }
       }
     }
   },
   "openbot": {
-    "description": "OpenBot 连接",
+    "description": "OpenBot 连接与轮询（高级）",
     "type": "object",
-    "hint": "本机 OpenBot 的本地脚本 API。",
+    "collapsed": true,
+    "hint": "本机 OpenBot Local Scripts API 的连接目录、超时与轮询节拍。",
     "items": {
       "automation_dir": {
         "type": "string",
-        "description": "automation 目录",
+        "description": "automation 目录覆盖",
         "hint": "留空自动探测：Windows 为 %APPDATA%\\OpenBot\\automation，其他系统为 ~/.config/OpenBot/automation。",
         "default": ""
       },
       "timeout_seconds": {
         "type": "int",
         "description": "等待回答超时（秒）",
-        "hint": "智能体这一轮最长等待多久（不少于 10 秒）。超时后会提示仍在后台，并继续低频等待。",
-        "default": 600
+        "hint": "智能体这一轮最长等待多久（不少于 10 秒）；超时后提示仍在后台并继续低频等待。",
+        "default": 600,
+        "slider": {
+          "min": 30,
+          "max": 1800,
+          "step": 30
+        }
       },
       "timeout_grace_seconds": {
         "type": "int",
-        "description": "超时后继续等待（秒）",
-        "hint": "主等待超时后，任务转入后台再等多久。默认 1800（30 分钟）。",
-        "default": 1800
+        "description": "超时后后台继续等待（秒）",
+        "hint": "主等待超时后，任务转入后台再等多久（默认 1800 秒 = 30 分钟）。",
+        "default": 1800,
+        "slider": {
+          "min": 60,
+          "max": 7200,
+          "step": 60
+        }
       },
       "poll_interval": {
         "type": "float",
-        "description": "轮询间隔（秒）",
+        "description": "轮询起始间隔（秒）",
         "hint": "查询回答状态的起始间隔，不低于 0.5 秒。",
-        "default": 1.5
+        "default": 1.5,
+        "slider": {
+          "min": 0.5,
+          "max": 5.0,
+          "step": 0.5
+        }
       },
       "poll_interval_max": {
         "type": "float",
         "description": "轮询最大间隔（秒）",
-        "hint": "等待超过 15 秒后逐步放慢到该间隔，减少请求量，上限 10 秒。",
-        "default": 5.0
+        "hint": "等待超过 15 秒后逐步放慢到此间隔，减少请求量（上限 10 秒）。",
+        "default": 5.0,
+        "slider": {
+          "min": 1.0,
+          "max": 10.0,
+          "step": 0.5
+        }
       },
       "poll_pending_every": {
         "type": "int",
-        "description": "每几次轮询查一次待办",
-        "hint": "每隔几轮探测一次 /pending（提问/审批/浏览器接管），发现新待办才提醒，避免重复刷屏。",
-        "default": 4
+        "description": "待办探测间隔（每 N 轮）",
+        "hint": "每隔几轮探测一次 /pending（提问/审批/浏览器接管），发现新待办才提醒。",
+        "default": 4,
+        "slider": {
+          "min": 1,
+          "max": 20,
+          "step": 1
+        }
       },
       "agents_cache_seconds": {
         "type": "int",
         "description": "智能体列表缓存（秒）",
-        "hint": "缓存 /v1/agents 结果，减少每次对话都拉一遍。默认 30 秒。",
-        "default": 30
+        "hint": "缓存 /v1/agents 结果，减少每次对话重复拉取。",
+        "default": 30,
+        "slider": {
+          "min": 5,
+          "max": 300,
+          "step": 5
+        }
       }
     }
   }

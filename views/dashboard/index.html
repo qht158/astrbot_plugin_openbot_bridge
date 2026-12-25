@@ -7,48 +7,100 @@
   <script src="/api/plugin/page/bridge-sdk.js"></script>
   <style>
     *, *::before, *::after { box-sizing: border-box; }
-    :root {
-      --bg: #0f1117;
-      --bg-elev: #171a23;
-      --bg-card: #1c202b;
-      --bg-hover: #242938;
-      --border: rgba(255, 255, 255, 0.09);
-      --border-strong: rgba(255, 255, 255, 0.16);
-      --text: #eef1f7;
-      --text-muted: #9aa3b5;
-      --accent: #6c8cff;
-      --accent-soft: rgba(108, 140, 255, 0.16);
-      --ok: #34d399;
-      --ok-soft: rgba(52, 211, 153, 0.15);
-      --warn: #fbbf24;
-      --warn-soft: rgba(251, 191, 36, 0.15);
-      --danger: #f87171;
-      --danger-soft: rgba(248, 113, 113, 0.15);
-      --purple: #a78bfa;
-      --purple-soft: rgba(167, 139, 250, 0.16);
+
+    :root,
+    html[data-theme="dark"] {
+      --bg: #0b111b;
+      --bg-subtle: #0e1522;
+      --bg-elev: #111927;
+      --bg-card: #131b29;
+      --bg-hover: #1a2536;
+      --border: #223044;
+      --border-strong: #324663;
+      --text: #edf2f7;
+      --text-muted: #93a4bc;
+      --text-dim: #6f829c;
+
+      /* 桥接面板主色：稳重湖青 */
+      --accent: #0ea5b7;
+      --accent-hover: #22b8cb;
+      --accent-text: #38d2e5;
+      --accent-soft: rgba(14, 165, 183, 0.14);
+      --accent-border: rgba(34, 184, 203, 0.38);
+
+      --ok: #22c55e;
+      --ok-text: #4ade80;
+      --ok-soft: rgba(34, 197, 94, 0.14);
+      --ok-border: rgba(34, 197, 94, 0.36);
+
+      --warn: #f59e0b;
+      --warn-text: #fbbf24;
+      --warn-soft: rgba(245, 158, 11, 0.14);
+      --warn-border: rgba(245, 158, 11, 0.38);
+
+      --danger: #ef4444;
+      --danger-text: #f87171;
+      --danger-soft: rgba(239, 68, 68, 0.14);
+      --danger-border: rgba(239, 68, 68, 0.38);
+
+      /* 群聊/频道与全量转发：冷静晴蓝（替代泛滥亮紫） */
+      --forward: #38bdf8;
+      --forward-text: #7dd3fc;
+      --forward-soft: rgba(56, 189, 248, 0.13);
+      --forward-border: rgba(56, 189, 248, 0.38);
+
+      --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28);
+      --shadow-md: 0 12px 28px rgba(0, 0, 0, 0.42);
+      --focus-ring: #22b8cb;
       --radius: 12px;
-      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --radius-sm: 8px;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      color-scheme: dark;
     }
+
     html[data-theme="light"] {
-      --bg: #f5f7fb;
-      --bg-elev: #ffffff;
+      --bg: #f4f6f9;
+      --bg-subtle: #ebeff5;
+      --bg-elev: #f8fafc;
       --bg-card: #ffffff;
-      --bg-hover: #f0f3fa;
-      --border: rgba(15, 23, 42, 0.09);
-      --border-strong: rgba(15, 23, 42, 0.18);
-      --text: #141923;
-      --text-muted: #5c667a;
-      --accent: #3b66f5;
-      --accent-soft: rgba(59, 102, 245, 0.1);
-      --ok: #059669;
-      --ok-soft: rgba(5, 150, 105, 0.12);
+      --bg-hover: #f0f4f8;
+      --border: #d8e0eb;
+      --border-strong: #b6c3d5;
+      --text: #0f172a;
+      --text-muted: #475569;
+      --text-dim: #64748b;
+
+      --accent: #0891b2;
+      --accent-hover: #0e7490;
+      --accent-text: #0e7490;
+      --accent-soft: rgba(8, 145, 178, 0.1);
+      --accent-border: rgba(8, 145, 178, 0.34);
+
+      --ok: #16a34a;
+      --ok-text: #15803d;
+      --ok-soft: rgba(22, 163, 74, 0.1);
+      --ok-border: rgba(22, 163, 74, 0.32);
+
       --warn: #d97706;
-      --warn-soft: rgba(217, 119, 6, 0.12);
+      --warn-text: #b45309;
+      --warn-soft: rgba(217, 119, 6, 0.11);
+      --warn-border: rgba(217, 119, 6, 0.34);
+
       --danger: #dc2626;
+      --danger-text: #b91c1c;
       --danger-soft: rgba(220, 38, 38, 0.1);
-      --purple: #7c3aed;
-      --purple-soft: rgba(124, 58, 237, 0.1);
+      --danger-border: rgba(220, 38, 38, 0.32);
+
+      --forward: #0284c7;
+      --forward-text: #0369a1;
+      --forward-soft: rgba(2, 132, 199, 0.1);
+      --forward-border: rgba(2, 132, 199, 0.32);
+
+      --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+      --shadow-md: 0 12px 28px rgba(15, 23, 42, 0.14);
+      --focus-ring: #0e7490;
+      color-scheme: light;
     }
 
     html, body {
@@ -60,54 +112,93 @@
       font-family: var(--sans);
       font-size: 14px;
       line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--focus-ring);
+      outline-offset: 2px;
+    }
+
+    .icon {
+      display: inline-block;
+      flex-shrink: 0;
+      vertical-align: middle;
+    }
+
+    .mono {
+      font-family: var(--mono);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
     }
 
     .shell {
-      max-width: 1380px;
+      max-width: 1360px;
       margin: 0 auto;
-      padding: 16px 20px 44px;
+      padding: 16px 22px 48px;
     }
 
+    /* ===========================
+       Compact Brand Topbar
+       =========================== */
     .header {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
-      margin-bottom: 18px;
+      gap: 14px;
+      padding: 14px 16px;
+      margin-bottom: 14px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow-sm);
     }
+
+    .brand-block {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+      flex: 1 1 320px;
+    }
+
+    .brand-logo {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      color: var(--accent-text);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .title-group {
+      min-width: 0;
+    }
+
     .title-group h1 {
       margin: 0;
-      font-size: 20px;
+      font-size: 17px;
       font-weight: 700;
+      letter-spacing: -0.015em;
       display: flex;
       align-items: center;
       gap: 8px;
       flex-wrap: wrap;
+      line-height: 1.3;
     }
+
     .subtitle {
       font-size: 12px;
       color: var(--text-muted);
       margin-top: 3px;
+      word-break: break-word;
     }
-
-    .badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      font-size: 11px;
-      font-weight: 600;
-      padding: 2px 8px;
-      border-radius: 999px;
-      background: var(--accent-soft);
-      color: var(--accent);
-      white-space: nowrap;
-    }
-    .badge.ok { background: var(--ok-soft); color: var(--ok); }
-    .badge.warn { background: var(--warn-soft); color: var(--warn); }
-    .badge.danger { background: var(--danger-soft); color: var(--danger); }
-    .badge.purple { background: var(--purple-soft); color: var(--purple); }
-    .badge.muted { background: var(--bg-hover); color: var(--text-muted); }
 
     .actions {
       display: flex;
@@ -116,56 +207,163 @@
       flex-wrap: wrap;
     }
 
+    /* ===========================
+       Badges & Status Pills
+       =========================== */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 22px;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 0 8px;
+      border-radius: 999px;
+      border: 1px solid var(--accent-border);
+      background: var(--accent-soft);
+      color: var(--accent-text);
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    .badge.ok {
+      background: var(--ok-soft);
+      border-color: var(--ok-border);
+      color: var(--ok-text);
+    }
+    .badge.warn {
+      background: var(--warn-soft);
+      border-color: var(--warn-border);
+      color: var(--warn-text);
+    }
+    .badge.danger {
+      background: var(--danger-soft);
+      border-color: var(--danger-border);
+      color: var(--danger-text);
+    }
+    .badge.purple {
+      background: var(--forward-soft);
+      border-color: var(--forward-border);
+      color: var(--forward-text);
+    }
+    .badge.muted {
+      background: var(--bg-elev);
+      border-color: var(--border);
+      color: var(--text-muted);
+    }
+
+    .status-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: currentColor;
+      flex-shrink: 0;
+    }
+
+    /* ===========================
+       Buttons
+       =========================== */
     button {
       font-family: inherit;
       font-size: 13px;
       font-weight: 600;
-      border-radius: 8px;
-      padding: 7px 14px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 34px;
+      border-radius: var(--radius-sm);
+      padding: 6px 13px;
       border: 1px solid var(--border-strong);
-      background: var(--bg-card);
+      background: var(--bg-elev);
       color: var(--text);
       cursor: pointer;
-      transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+      white-space: nowrap;
+      transition: background 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
     }
-    button:hover:not(:disabled) { background: var(--bg-hover); }
-    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    button:hover:not(:disabled) {
+      background: var(--bg-hover);
+      border-color: var(--text-dim);
+    }
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
     button.primary {
       background: var(--accent);
       border-color: var(--accent);
-      color: #fff;
+      color: #ffffff;
     }
-    button.primary:hover:not(:disabled) { opacity: 0.92; background: var(--accent); }
+    button.primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
     button.ok-btn {
       background: var(--ok-soft);
-      border-color: var(--ok);
-      color: var(--ok);
+      border-color: var(--ok-border);
+      color: var(--ok-text);
+    }
+    button.ok-btn:hover:not(:disabled) {
+      background: rgba(34, 197, 94, 0.2);
     }
     button.purple-btn {
-      background: var(--purple-soft);
-      border-color: var(--purple);
-      color: var(--purple);
+      background: var(--forward-soft);
+      border-color: var(--forward-border);
+      color: var(--forward-text);
+    }
+    button.purple-btn:hover:not(:disabled) {
+      background: rgba(56, 189, 248, 0.2);
     }
     button.danger-btn {
       background: var(--danger-soft);
-      border-color: var(--danger);
-      color: var(--danger);
+      border-color: var(--danger-border);
+      color: var(--danger-text);
     }
-    button.sm { padding: 4px 10px; font-size: 12px; border-radius: 6px; }
+    button.danger-btn:hover:not(:disabled) {
+      background: rgba(239, 68, 68, 0.2);
+    }
+    button.icon-only {
+      width: 34px;
+      height: 34px;
+      padding: 0;
+    }
+    button.sm {
+      min-height: 29px;
+      padding: 4px 10px;
+      font-size: 12px;
+      border-radius: 7px;
+    }
 
+    /* ===========================
+       Banner & Onboarding Guide
+       =========================== */
     .banner {
       display: none;
+      align-items: center;
+      gap: 9px;
       padding: 10px 14px;
       border-radius: 10px;
       margin-bottom: 14px;
       font-size: 13px;
+      font-weight: 500;
       border: 1px solid var(--border-strong);
       background: var(--bg-card);
     }
-    .banner.show { display: block; }
-    .banner.error { background: var(--danger-soft); border-color: var(--danger); color: var(--danger); }
-    .banner.warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
-    .banner.info { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+    .banner.show { display: flex; }
+    .banner.error {
+      background: var(--danger-soft);
+      border-color: var(--danger-border);
+      color: var(--danger-text);
+    }
+    .banner.warn {
+      background: var(--warn-soft);
+      border-color: var(--warn-border);
+      color: var(--warn-text);
+    }
+    .banner.info {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: var(--accent-text);
+    }
 
     .guide-box {
       background: var(--bg-card);
@@ -173,6 +371,7 @@
       border-radius: var(--radius);
       margin-bottom: 14px;
       overflow: hidden;
+      box-shadow: var(--shadow-sm);
     }
     .guide-box summary {
       list-style: none;
@@ -181,22 +380,41 @@
       align-items: center;
       justify-content: space-between;
       gap: 10px;
-      padding: 10px 14px;
+      padding: 11px 15px;
       font-size: 13px;
       font-weight: 600;
       user-select: none;
+      transition: background 0.14s;
     }
     .guide-box summary::-webkit-details-marker { display: none; }
     .guide-box summary:hover { background: var(--bg-hover); }
+    .guide-summary-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .guide-summary-left .icon { color: var(--accent-text); }
     .guide-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
       font-size: 12px;
       font-weight: 500;
-      color: var(--accent);
+      color: var(--accent-text);
       white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .guide-chevron {
+      transition: transform 0.18s ease;
+    }
+    .guide-box[open] .guide-chevron {
+      transform: rotate(180deg);
     }
     .guide-body {
-      padding: 0 14px 14px;
+      padding: 0 15px 15px;
       border-top: 1px solid var(--border);
+      background: var(--bg-subtle);
     }
     .guide-steps {
       display: grid;
@@ -205,26 +423,47 @@
       margin-top: 12px;
     }
     .guide-step {
-      background: var(--bg-elev);
+      background: var(--bg-card);
       border: 1px solid var(--border);
       border-radius: 10px;
-      padding: 10px 12px;
+      padding: 12px 13px;
       font-size: 12.5px;
     }
     .guide-step-title {
       font-weight: 700;
-      margin-bottom: 4px;
+      margin-bottom: 5px;
       color: var(--text);
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .step-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 19px;
+      height: 19px;
+      border-radius: 6px;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      color: var(--accent-text);
+      font-size: 11px;
+      font-family: var(--mono);
+      font-weight: 700;
+      flex-shrink: 0;
     }
     .guide-step p {
       margin: 0;
       color: var(--text-muted);
-      line-height: 1.55;
+      line-height: 1.58;
     }
     .guide-note {
       margin-top: 10px;
       font-size: 12px;
       color: var(--text-muted);
+      display: flex;
+      align-items: flex-start;
+      gap: 6px;
     }
     .guide-box code {
       font-family: var(--mono);
@@ -232,51 +471,116 @@
       padding: 1px 5px;
       border-radius: 5px;
       background: var(--bg-hover);
+      border: 1px solid var(--border);
       color: var(--text);
     }
 
+    /* ===========================
+       KPI Strip
+       =========================== */
     .kpi-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      grid-template-columns: repeat(4, minmax(0, 1fr));
       gap: 12px;
-      margin-bottom: 18px;
+      margin-bottom: 16px;
     }
     .kpi {
       background: var(--bg-card);
       border: 1px solid var(--border);
       border-radius: var(--radius);
       padding: 14px 16px;
-    }
-    .kpi-label { font-size: 12px; color: var(--text-muted); }
-    .kpi-value { font-size: 21px; font-weight: 700; margin: 4px 0 2px; }
-    .kpi-sub { font-size: 12px; color: var(--text-muted); }
-
-    .tabs {
+      box-shadow: var(--shadow-sm);
       display: flex;
-      gap: 6px;
-      border-bottom: 1px solid var(--border);
-      margin-bottom: 16px;
-      overflow-x: auto;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+      border-top: 2px solid var(--border-strong);
     }
-    .tab {
-      border: none;
-      background: transparent;
+    .kpi.kpi-accent { border-top-color: var(--accent); }
+    .kpi.kpi-forward { border-top-color: var(--forward); }
+    .kpi.kpi-ok { border-top-color: var(--ok); }
+    .kpi.kpi-warn { border-top-color: var(--warn); }
+
+    .kpi-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .kpi-label {
+      font-size: 12px;
+      font-weight: 500;
       color: var(--text-muted);
-      padding: 10px 14px;
-      border-radius: 8px 8px 0 0;
-      border-bottom: 2px solid transparent;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .kpi-icon {
+      color: var(--text-dim);
+    }
+    .kpi-value {
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.25;
+      margin-top: 2px;
+    }
+    .kpi-sub {
+      font-size: 12px;
+      color: var(--text-muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
       white-space: nowrap;
     }
-    .tab:hover { color: var(--text); background: var(--bg-hover); }
-    .tab.active {
-      color: var(--accent);
-      border-bottom-color: var(--accent);
+
+    /* ===========================
+       Modern Segmented Tabs
+       =========================== */
+    .tabs {
+      display: inline-flex;
+      max-width: 100%;
+      gap: 4px;
+      padding: 4px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      margin-bottom: 16px;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+    .tab {
+      border: 1px solid transparent;
       background: transparent;
+      color: var(--text-muted);
+      min-height: 34px;
+      padding: 0 14px;
+      border-radius: 7px;
+      font-size: 13px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .tab:hover:not(.active) {
+      color: var(--text);
+      background: var(--bg-hover);
+      border-color: transparent;
+    }
+    .tab.active {
+      color: var(--text);
+      background: var(--bg-card);
+      border-color: var(--border-strong);
+      box-shadow: var(--shadow-sm);
+    }
+    .tab.active .icon {
+      color: var(--accent-text);
     }
 
     .panel { display: none; }
     .panel.active { display: block; }
 
+    /* ===========================
+       Toolbar, Search & Filter Pills
+       =========================== */
     .toolbar {
       display: flex;
       flex-wrap: wrap;
@@ -285,18 +589,34 @@
       gap: 10px;
       margin-bottom: 14px;
     }
-    .search-box {
-      flex: 1 1 240px;
+    .search-wrap {
+      position: relative;
+      flex: 1 1 250px;
       max-width: 400px;
-      padding: 8px 12px;
-      border-radius: 8px;
+    }
+    .search-wrap .search-ico {
+      position: absolute;
+      left: 11px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--text-dim);
+      pointer-events: none;
+    }
+    .search-box {
+      width: 100%;
+      height: 36px;
+      padding: 0 12px 0 34px;
+      border-radius: var(--radius-sm);
       border: 1px solid var(--border-strong);
-      background: var(--bg-elev);
+      background: var(--bg-card);
       color: var(--text);
       font-size: 13px;
       outline: none;
+      transition: border-color 0.14s;
     }
-    .search-box:focus { border-color: var(--accent); }
+    .search-box:focus {
+      border-color: var(--accent);
+    }
 
     .pills {
       display: flex;
@@ -304,29 +624,42 @@
       gap: 6px;
     }
     .pill {
-      padding: 5px 11px;
+      min-height: 30px;
+      padding: 0 12px;
       border-radius: 999px;
       font-size: 12px;
+      font-weight: 550;
       border: 1px solid var(--border);
       background: var(--bg-card);
       color: var(--text-muted);
     }
+    .pill:hover:not(.active) {
+      border-color: var(--border-strong);
+      color: var(--text);
+      background: var(--bg-hover);
+    }
     .pill.active {
       background: var(--accent-soft);
-      border-color: var(--accent);
-      color: var(--accent);
+      border-color: var(--accent-border);
+      color: var(--accent-text);
     }
 
+    /* ===========================
+       Cards & Grids
+       =========================== */
     .card {
       background: var(--bg-card);
       border: 1px solid var(--border);
       border-radius: var(--radius);
       padding: 16px;
       margin-bottom: 14px;
+      box-shadow: var(--shadow-sm);
     }
     .card h3 {
-      margin: 0 0 12px;
-      font-size: 15px;
+      margin: 0 0 13px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+      font-size: 14.5px;
       font-weight: 700;
       display: flex;
       align-items: center;
@@ -334,10 +667,18 @@
       gap: 8px;
       flex-wrap: wrap;
     }
+    .card-title-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .card-title-left .icon {
+      color: var(--accent-text);
+    }
 
     .grid-cards {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(285px, 1fr));
       gap: 12px;
       margin-bottom: 16px;
     }
@@ -349,8 +690,10 @@
       padding: 14px;
       display: flex;
       flex-direction: column;
-      gap: 10px;
-      transition: border-color 0.15s, background 0.15s;
+      gap: 11px;
+      box-shadow: var(--shadow-sm);
+      transition: border-color 0.14s, background 0.14s;
+      min-width: 0;
     }
     .item-card:hover {
       border-color: var(--border-strong);
@@ -358,13 +701,13 @@
     }
     .item-card.selected {
       border-color: var(--accent);
-      box-shadow: 0 0 0 1px var(--accent-soft);
+      box-shadow: inset 0 2px 0 var(--accent), var(--shadow-sm);
     }
     .item-card.allowed {
-      border-color: rgba(52, 211, 153, 0.45);
+      border-color: var(--ok-border);
     }
     .item-card.forward {
-      border-color: rgba(167, 139, 250, 0.55);
+      border-color: var(--forward-border);
     }
 
     .card-top {
@@ -374,7 +717,7 @@
       gap: 8px;
     }
     .card-name {
-      font-size: 15px;
+      font-size: 14.5px;
       font-weight: 700;
       word-break: break-word;
       display: flex;
@@ -383,10 +726,11 @@
       flex-wrap: wrap;
     }
     .card-meta {
-      font-size: 12px;
+      font-size: 11.5px;
       color: var(--text-muted);
       font-family: var(--mono);
       word-break: break-all;
+      margin-top: 2px;
     }
     .card-stats {
       display: grid;
@@ -396,11 +740,16 @@
     .stat-box {
       background: var(--bg-elev);
       border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 6px 10px;
+      border-radius: var(--radius-sm);
+      padding: 7px 10px;
     }
     .stat-box .k { font-size: 11px; color: var(--text-muted); }
-    .stat-box .v { font-size: 13px; font-weight: 600; margin-top: 2px; }
+    .stat-box .v {
+      font-size: 13.5px;
+      font-weight: 700;
+      margin-top: 2px;
+      font-variant-numeric: tabular-nums;
+    }
 
     .card-actions {
       display: flex;
@@ -412,22 +761,27 @@
       text-align: center;
     }
 
+    /* ===========================
+       Adapter Grouping
+       =========================== */
     .adapter-group {
-      margin-bottom: 14px;
+      margin-bottom: 12px;
       border: 1px solid var(--border);
       border-radius: var(--radius);
-      background: var(--bg-elev);
+      background: var(--bg-subtle);
       overflow: hidden;
     }
     .adapter-head {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 10px 14px;
+      gap: 10px;
+      padding: 11px 14px;
       cursor: pointer;
       user-select: none;
       background: var(--bg-card);
       border-bottom: 1px solid var(--border);
+      transition: background 0.14s;
     }
     .adapter-head:hover { background: var(--bg-hover); }
     .adapter-title {
@@ -435,27 +789,39 @@
       align-items: center;
       gap: 8px;
       font-weight: 700;
-      font-size: 14px;
+      font-size: 13.5px;
+      flex-wrap: wrap;
+    }
+    .adapter-caret {
+      color: var(--text-muted);
+      transition: transform 0.15s;
+    }
+    .adapter-caret.open {
+      transform: rotate(90deg);
     }
     .adapter-body {
       padding: 12px;
     }
     .adapter-body.collapsed { display: none; }
 
+    /* ===========================
+       Forms & Switches
+       =========================== */
     .form-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(235px, 1fr));
       gap: 12px;
     }
     .two-col {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+      grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 14px;
     }
     .field {
       display: flex;
       flex-direction: column;
       gap: 5px;
+      min-width: 0;
     }
     .field label {
       font-size: 12px;
@@ -468,17 +834,23 @@
     .field textarea {
       width: 100%;
       padding: 8px 10px;
-      border-radius: 8px;
+      border-radius: var(--radius-sm);
       border: 1px solid var(--border-strong);
       background: var(--bg-elev);
       color: var(--text);
       font-family: inherit;
       font-size: 13px;
       outline: none;
+      transition: border-color 0.14s;
+    }
+    .field input[type="number"] {
+      font-family: var(--mono);
+      font-variant-numeric: tabular-nums;
     }
     .field textarea {
-      min-height: 76px;
+      min-height: 78px;
       resize: vertical;
+      line-height: 1.5;
     }
     .field input:focus, .field select:focus, .field textarea:focus {
       border-color: var(--accent);
@@ -489,8 +861,8 @@
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      padding: 8px 10px;
-      border-radius: 8px;
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
       border: 1px solid var(--border);
       background: var(--bg-elev);
     }
@@ -500,8 +872,8 @@
     .switch {
       position: relative;
       display: inline-block;
-      width: 38px;
-      height: 21px;
+      width: 40px;
+      height: 22px;
       flex-shrink: 0;
     }
     .switch input { opacity: 0; width: 0; height: 0; }
@@ -511,24 +883,56 @@
       inset: 0;
       background: var(--border-strong);
       border-radius: 999px;
-      transition: 0.2s;
+      transition: background 0.16s ease;
     }
     .slider::before {
       content: "";
       position: absolute;
-      height: 15px;
-      width: 15px;
+      height: 16px;
+      width: 16px;
       left: 3px;
       top: 3px;
-      background: #fff;
+      background: #ffffff;
       border-radius: 50%;
-      transition: 0.2s;
+      transition: transform 0.16s ease;
     }
     .switch input:checked + .slider { background: var(--accent); }
-    .switch input:checked + .slider::before { transform: translateX(17px); }
+    .switch input:checked + .slider::before { transform: translateX(18px); }
+    .switch input:focus-visible + .slider {
+      outline: 2px solid var(--focus-ring);
+      outline-offset: 2px;
+    }
 
+    .add-umo-bar {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px dashed var(--border);
+    }
+    .add-umo-bar input {
+      flex: 1 1 260px;
+      height: 34px;
+      padding: 0 11px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-strong);
+      background: var(--bg-elev);
+      color: var(--text);
+      font-size: 12.5px;
+      font-family: var(--mono);
+      outline: none;
+    }
+    .add-umo-bar input:focus { border-color: var(--accent); }
+
+    /* ===========================
+       Table & Empty States
+       =========================== */
     .table-wrap {
       overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--bg-elev);
     }
     table {
       width: 100%;
@@ -537,154 +941,342 @@
     }
     th, td {
       text-align: left;
-      padding: 9px 10px;
+      padding: 10px 12px;
       border-bottom: 1px solid var(--border);
       vertical-align: middle;
     }
+    tbody tr:last-child td { border-bottom: 0; }
+    tbody tr:hover { background: var(--bg-hover); }
     th {
       font-size: 12px;
       color: var(--text-muted);
       font-weight: 600;
       white-space: nowrap;
+      background: var(--bg-subtle);
     }
-    .mono { font-family: var(--mono); font-size: 12px; }
+
     .empty {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
       text-align: center;
-      padding: 28px 16px;
+      padding: 32px 16px;
       color: var(--text-muted);
       font-size: 13px;
+      border: 1px dashed var(--border-strong);
+      border-radius: var(--radius);
+      background: var(--bg-card);
+    }
+    td.empty {
+      display: table-cell;
+      border: 0;
+      background: transparent;
+      padding: 28px 16px;
     }
 
-    .add-umo-bar {
-      display: flex;
-      gap: 8px;
-      flex-wrap: wrap;
-      margin-top: 10px;
-    }
-    .add-umo-bar input {
-      flex: 1 1 260px;
-      padding: 7px 10px;
-      border-radius: 8px;
-      border: 1px solid var(--border-strong);
-      background: var(--bg-elev);
-      color: var(--text);
-      font-size: 13px;
-      font-family: var(--mono);
-      outline: none;
-    }
-
+    /* ===========================
+       Toast
+       =========================== */
     .toast {
       position: fixed;
       right: 20px;
       bottom: 20px;
+      max-width: min(360px, calc(100vw - 32px));
       background: var(--bg-card);
       color: var(--text);
       border: 1px solid var(--border-strong);
-      padding: 10px 16px;
+      border-left: 3px solid var(--accent);
+      padding: 10px 15px;
       border-radius: 10px;
-      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+      box-shadow: var(--shadow-md);
       font-size: 13px;
+      font-weight: 500;
       opacity: 0;
       transform: translateY(10px);
       pointer-events: none;
-      transition: opacity 0.2s, transform 0.2s;
+      transition: opacity 0.2s ease, transform 0.2s ease;
       z-index: 99;
     }
     .toast.show { opacity: 1; transform: translateY(0); }
+
+    /* ===========================
+       Responsive
+       =========================== */
+    @media (max-width: 1024px) {
+      .kpi-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .two-col {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 768px) {
+      .shell {
+        padding: 12px 12px 40px;
+      }
+      .header {
+        padding: 12px;
+      }
+      .actions {
+        width: 100%;
+      }
+      .actions button:not(.icon-only) {
+        flex: 1 1 auto;
+      }
+      .search-wrap {
+        max-width: none;
+        flex: 1 1 100%;
+      }
+      .grid-cards {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 480px) {
+      .kpi-grid {
+        grid-template-columns: 1fr;
+      }
+      .kpi-value {
+        font-size: 20px;
+      }
+      .guide-steps {
+        grid-template-columns: 1fr;
+      }
+      .card-actions {
+        flex-direction: column;
+      }
+      .add-umo-bar button {
+        flex: 1 1 calc(50% - 4px);
+      }
+      .toast {
+        left: 12px;
+        right: 12px;
+        bottom: 12px;
+        max-width: none;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
   </style>
 </head>
 <body>
   <div class="shell">
     <header class="header">
-      <div class="title-group">
-        <h1>
-          <span>OpenBot 桥接面板</span>
-          <span id="versionBadge" class="badge">v1.8.1</span>
-          <span id="connBadge" class="badge muted">检测中…</span>
-          <span id="dirtyBadge" class="badge warn" style="display:none;">有未保存修改</span>
-        </h1>
-        <div id="subtitle" class="subtitle">自动检测本机 OpenBot 助手与 AstrBot 已接入群聊/频道/私聊会话，点选即生效</div>
+      <div class="brand-block">
+        <div class="brand-logo" aria-hidden="true">
+          <svg class="icon" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="7" height="7" rx="1.8"/>
+            <rect x="14" y="13" width="7" height="7" rx="1.8"/>
+            <path d="M10 7.5h3a4 4 0 0 1 4 4V13"/>
+            <path d="M14 16.5h-3a4 4 0 0 1-4-4V11"/>
+            <circle cx="17.5" cy="6.5" r="2"/>
+          </svg>
+        </div>
+        <div class="title-group">
+          <h1>
+            <span>OpenBot 桥接面板</span>
+            <span id="versionBadge" class="badge">v1.8.1</span>
+            <span id="connBadge" class="badge muted"><span class="status-dot" aria-hidden="true"></span>检测中…</span>
+            <span id="dirtyBadge" class="badge warn" style="display:none;">有未保存修改</span>
+          </h1>
+          <div id="subtitle" class="subtitle">自动检测本机 OpenBot 助手与 AstrBot 已接入群聊/频道/私聊会话，点选即生效</div>
+        </div>
       </div>
       <div class="actions">
-        <button id="btnRescan" type="button">重新检测</button>
+        <button id="btnTheme" type="button" class="icon-only" title="切换深色/浅色主题" aria-label="切换深色或浅色主题">
+          <svg id="themeIconSun" class="icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+          </svg>
+          <svg id="themeIconMoon" class="icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:none;">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"/>
+          </svg>
+        </button>
+        <button id="btnRescan" type="button">
+          <svg class="icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+            <path d="M21 3v6h-6"/>
+          </svg>
+          <span>重新检测</span>
+        </button>
         <button id="btnReset" type="button" style="display:none;">还原修改</button>
-        <button id="btnSaveSel" type="button" class="primary">保存助手与会话选择</button>
+        <button id="btnSaveSel" type="button" class="primary">
+          <svg class="icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20 6 9 17l-5-5"/>
+          </svg>
+          <span>保存助手与会话选择</span>
+        </button>
       </div>
     </header>
 
-    <div id="banner" class="banner"></div>
+    <div id="banner" class="banner" role="alert"></div>
 
     <details id="guideBox" class="guide-box">
       <summary>
-        <span>新手安装与 OpenBot 接入教程（首次接入或检测不到助手看这里）</span>
-        <span id="guideToggleText" class="guide-toggle">展开查看 ▾</span>
+        <span class="guide-summary-left">
+          <svg class="icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"/>
+            <path d="M12 16v-4"/>
+            <path d="M12 8h.01"/>
+          </svg>
+          <span>新手安装与 OpenBot 接入教程（首次接入或检测不到助手看这里）</span>
+        </span>
+        <span class="guide-toggle">
+          <span id="guideToggleText">展开查看</span>
+          <svg class="icon guide-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="6 9 12 15 18 9"/>
+          </svg>
+        </span>
       </summary>
       <div class="guide-body">
         <div class="guide-steps">
           <div class="guide-step">
-            <div class="guide-step-title">1. 在 OpenBot 打开 1 个开关（必做）</div>
-            <p>打开目标助手的设置 → <code>Permissions</code> → 开启 <code>Local scripts</code>。想在下方检测到几个助手就给几个开（建议顺手调高每小时调用上限）。开启后插件自动读取本机连接文件，<strong>无需手填 URL 和 Token</strong>。</p>
+            <div class="guide-step-title">
+              <span class="step-num">1</span>
+              <span>在 OpenBot 打开 1 个开关（必做）</span>
+            </div>
+            <p>打开目标助手的设置，进入 <code>Permissions</code> 并开启 <code>Local scripts</code>。想在下方检测到几个助手就给几个开（建议顺手调高每小时调用上限）。开启后插件自动读取本机连接文件，<strong>无需手填 URL 和 Token</strong>。</p>
           </div>
           <div class="guide-step">
-            <div class="guide-step-title">2. 回到本面板点选并保存</div>
-            <p>点右上角<strong>重新检测</strong>，选中默认目标助手（可选），再到「群频道与会话权限」勾选放行白名单或全量转发，点<strong>保存助手与会话选择</strong>即生效。</p>
+            <div class="guide-step-title">
+              <span class="step-num">2</span>
+              <span>回到本面板点选并保存</span>
+            </div>
+            <p>点击右上角<strong>重新检测</strong>，选中默认目标助手（可选），再到「群频道与会话权限」勾选放行白名单或全量转发，点击<strong>保存助手与会话选择</strong>即生效。</p>
           </div>
           <div class="guide-step">
-            <div class="guide-step-title">3. 进阶：反向调用 AstrBot（可选）</div>
+            <div class="guide-step-title">
+              <span class="step-num">3</span>
+              <span>进阶：反向调用 AstrBot（可选）</span>
+            </div>
             <p>如需 OpenBot 反向调用 AstrBot 插件、技能、MCP 或主动推消息，在 OpenBot 的 MCP 设置里挂载配套的 <code>astrbot_mcp_server.py</code> 即可（大部分功能走本机回调、免填 API Key）。</p>
           </div>
         </div>
         <div class="guide-note">
-          提示：AstrBot 与 OpenBot 需运行在同一台电脑上（<code>127.0.0.1</code>）；默认仅 AstrBot 管理员可用，避免陌生人指挥本机 OpenBot。
+          <svg class="icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="margin-top:2px;">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/>
+          </svg>
+          <span>提示：AstrBot 与 OpenBot 需运行在同一台电脑上（<code>127.0.0.1</code>）；默认仅 AstrBot 管理员可用，避免陌生人指挥本机 OpenBot。</span>
         </div>
       </div>
     </details>
 
     <section class="kpi-grid">
-      <div class="kpi">
-        <div class="kpi-label">OpenBot 连接与助手</div>
+      <div class="kpi kpi-accent">
+        <div class="kpi-head">
+          <span class="kpi-label">OpenBot 连接与助手</span>
+          <svg class="icon kpi-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="4" y="8" width="16" height="12" rx="3"/>
+            <path d="M12 8V4"/>
+            <circle cx="12" cy="3" r="1"/>
+            <circle cx="9" cy="14" r="1"/>
+            <circle cx="15" cy="14" r="1"/>
+          </svg>
+        </div>
         <div id="kpiAgents" class="kpi-value">-</div>
         <div id="kpiAgentsSub" class="kpi-sub">等待加载…</div>
       </div>
-      <div class="kpi">
-        <div class="kpi-label">已检测群频道与会话</div>
+      <div class="kpi kpi-forward">
+        <div class="kpi-head">
+          <span class="kpi-label">已检测群频道与会话</span>
+          <svg class="icon kpi-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15a2 2 0 0 1-2 2H8l-4 4V5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2Z"/>
+          </svg>
+        </div>
         <div id="kpiSessions" class="kpi-value">-</div>
         <div id="kpiSessionsSub" class="kpi-sub">-</div>
       </div>
-      <div class="kpi">
-        <div class="kpi-label">反向回调与真本体直连</div>
+      <div class="kpi kpi-ok">
+        <div class="kpi-head">
+          <span class="kpi-label">反向回调与主代理直连</span>
+          <svg class="icon kpi-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="16 3 21 3 21 8"/>
+            <line x1="4" y1="20" x2="21" y2="3"/>
+            <polyline points="21 16 21 21 16 21"/>
+            <line x1="15" y1="15" x2="21" y2="21"/>
+            <line x1="4" y1="4" x2="9" y2="9"/>
+          </svg>
+        </div>
         <div id="kpiCallback" class="kpi-value">-</div>
         <div id="kpiCallbackSub" class="kpi-sub">-</div>
       </div>
-      <div class="kpi">
-        <div class="kpi-label">任务与异步回传</div>
+      <div class="kpi kpi-warn">
+        <div class="kpi-head">
+          <span class="kpi-label">任务与异步回传</span>
+          <svg class="icon kpi-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 12h4l3-7 4 14 3-7h4"/>
+          </svg>
+        </div>
         <div id="kpiTasks" class="kpi-value">-</div>
         <div id="kpiTasksSub" class="kpi-sub">-</div>
       </div>
     </section>
 
-    <nav class="tabs">
-      <button class="tab active" data-tab="agents" type="button">OpenBot 助手选择</button>
-      <button class="tab" data-tab="sessions" type="button">群频道与会话权限</button>
-      <button class="tab" data-tab="settings" type="button">回传策略与任务监测</button>
+    <nav class="tabs" aria-label="功能分区">
+      <button class="tab active" data-tab="agents" type="button">
+        <svg class="icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="4" y="8" width="16" height="12" rx="3"/>
+          <path d="M12 8V4"/>
+          <circle cx="9" cy="14" r="1"/>
+          <circle cx="15" cy="14" r="1"/>
+        </svg>
+        <span>OpenBot 助手选择</span>
+      </button>
+      <button class="tab" data-tab="sessions" type="button">
+        <svg class="icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 15a2 2 0 0 1-2 2H8l-4 4V5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2Z"/>
+        </svg>
+        <span>群频道与会话权限</span>
+      </button>
+      <button class="tab" data-tab="settings" type="button">
+        <svg class="icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="4" y1="6" x2="20" y2="6"/>
+          <line x1="4" y1="12" x2="20" y2="12"/>
+          <line x1="4" y1="18" x2="20" y2="18"/>
+          <circle cx="9" cy="6" r="2"/>
+          <circle cx="15" cy="12" r="2"/>
+          <circle cx="8" cy="18" r="2"/>
+        </svg>
+        <span>回传策略与任务监测</span>
+      </button>
     </nav>
 
     <!-- Tab 1: OpenBot 助手选择 -->
     <section id="tab-agents" class="panel active">
       <div class="toolbar">
-        <input id="agentSearch" class="search-box" type="text" placeholder="搜索 OpenBot 助手名称或 ID…" />
+        <div class="search-wrap">
+          <svg class="icon search-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7"/>
+            <line x1="20" y1="20" x2="16.2" y2="16.2"/>
+          </svg>
+          <input id="agentSearch" class="search-box" type="text" placeholder="搜索 OpenBot 助手名称或 ID…" />
+        </div>
         <div class="actions">
           <button id="btnClearTarget" type="button" class="sm">清空默认（仅单助手时自动选）</button>
         </div>
       </div>
 
       <div id="agentsGrid" class="grid-cards">
-        <div class="empty">正在检测本机 OpenBot 助手…</div>
+        <div class="empty" style="grid-column:1/-1;">正在检测本机 OpenBot 助手…</div>
       </div>
 
       <div class="card">
         <h3>
-          <span>子代理调用与分工提示</span>
+          <span class="card-title-left">
+            <svg class="icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4"/>
+              <circle cx="12" cy="12" r="3"/>
+            </svg>
+            <span>子代理调用与分工提示</span>
+          </span>
           <span class="badge muted">与顶部「保存助手与会话选择」一起保存</span>
         </h3>
         <div class="form-grid" style="margin-bottom:12px;">
@@ -714,10 +1306,15 @@
     <section id="tab-sessions" class="panel">
       <div class="card">
         <h3>
-          <span>权限放行与全量转发总开关</span>
+          <span class="card-title-left">
+            <svg class="icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/>
+            </svg>
+            <span>权限放行与全量转发总开关</span>
+          </span>
           <span class="badge muted">点选下方卡片即可勾选群聊/频道/私聊</span>
         </h3>
-        <div class="form-grid" style="margin-bottom:12px;">
+        <div class="form-grid">
           <div class="check-row">
             <div>
               <div class="lbl">仅管理员可用（only_admin）</div>
@@ -755,13 +1352,31 @@
         </div>
         <div class="add-umo-bar">
           <input id="txtCustomUmo" type="text" placeholder="手动补录尚未产生对话的新群/频道 UMO，例如 aiocqhttp:GroupMessage:123456" />
-          <button id="btnAddAllowedUmo" type="button" class="sm ok-btn">+ 加入白名单</button>
-          <button id="btnAddForwardUmo" type="button" class="sm purple-btn">+ 加入全量转发</button>
+          <button id="btnAddAllowedUmo" type="button" class="sm ok-btn">
+            <svg class="icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <line x1="12" y1="5" x2="12" y2="19"/>
+              <line x1="5" y1="12" x2="19" y2="12"/>
+            </svg>
+            <span>加入白名单</span>
+          </button>
+          <button id="btnAddForwardUmo" type="button" class="sm purple-btn">
+            <svg class="icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <line x1="12" y1="5" x2="12" y2="19"/>
+              <line x1="5" y1="12" x2="19" y2="12"/>
+            </svg>
+            <span>加入全量转发</span>
+          </button>
         </div>
       </div>
 
       <div class="toolbar">
-        <input id="sessionSearch" class="search-box" type="text" placeholder="搜索群号、会话 ID、适配器或标题…" />
+        <div class="search-wrap">
+          <svg class="icon search-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7"/>
+            <line x1="20" y1="20" x2="16.2" y2="16.2"/>
+          </svg>
+          <input id="sessionSearch" class="search-box" type="text" placeholder="搜索群号、会话 ID、适配器或标题…" />
+        </div>
         <div id="sessionTypePills" class="pills">
           <button class="pill active" data-stype="all" type="button">全部会话</button>
           <button class="pill" data-stype="group" type="button">群聊 / 频道</button>
@@ -783,7 +1398,13 @@
       <div class="two-col">
         <div class="card">
           <h3>
-            <span>异步回传与夜间免打扰</span>
+            <span class="card-title-left">
+              <svg class="icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="9"/>
+                <polyline points="12 7 12 12 15 14"/>
+              </svg>
+              <span>异步回传与夜间免打扰</span>
+            </span>
             <button id="btnSaveSettings" type="button" class="primary sm">保存策略设置</button>
           </h3>
           <div class="form-grid">
@@ -851,7 +1472,15 @@
         </div>
 
         <div class="card">
-          <h3><span>进度心跳、入站上下文与限流护栏</span></h3>
+          <h3>
+            <span class="card-title-left">
+              <svg class="icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/>
+                <path d="M9 12l2 2 4-4"/>
+              </svg>
+              <span>进度心跳、入站上下文与限流护栏</span>
+            </span>
+          </h3>
           <div class="form-grid">
             <div class="check-row">
               <div>
@@ -929,8 +1558,19 @@
 
       <div class="card">
         <h3>
-          <span>在途任务与近期投递记录</span>
-          <button id="btnRefreshTasks" type="button" class="sm">刷新任务</button>
+          <span class="card-title-left">
+            <svg class="icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 12h4l3-7 4 14 3-7h4"/>
+            </svg>
+            <span>在途任务与近期投递记录</span>
+          </span>
+          <button id="btnRefreshTasks" type="button" class="sm">
+            <svg class="icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+              <path d="M21 3v6h-6"/>
+            </svg>
+            <span>刷新任务</span>
+          </button>
         </h3>
         <div class="table-wrap">
           <table>
@@ -955,7 +1595,7 @@
     </section>
   </div>
 
-  <div id="toast" class="toast"></div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script>
     (function () {
@@ -983,7 +1623,25 @@
         dirty: false,
       };
 
+      const CHECK_SVG = '<svg class="icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+      const CARET_SVG = '<svg class="icon adapter-caret" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>';
+      const CARET_OPEN_SVG = '<svg class="icon adapter-caret open" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>';
+
       const $ = (id) => document.getElementById(id);
+
+      function syncThemeIcons() {
+        const isLight = document.documentElement.getAttribute("data-theme") === "light";
+        const sun = $("themeIconSun");
+        const moon = $("themeIconMoon");
+        if (sun) sun.style.display = isLight ? "none" : "inline-block";
+        if (moon) moon.style.display = isLight ? "inline-block" : "none";
+      }
+
+      function applyTheme(theme) {
+        const t = theme === "light" ? "light" : "dark";
+        document.documentElement.setAttribute("data-theme", t);
+        syncThemeIcons();
+      }
 
       function showToast(msg) {
         const el = $("toast");
@@ -1029,7 +1687,7 @@
       function setDirty(flag) {
         draft.dirty = !!flag;
         $("dirtyBadge").style.display = draft.dirty ? "inline-flex" : "none";
-        $("btnReset").style.display = draft.dirty ? "inline-block" : "none";
+        $("btnReset").style.display = draft.dirty ? "inline-flex" : "none";
       }
 
       function loadDraftFromServer(data) {
@@ -1090,10 +1748,10 @@
         const cb = $("connBadge");
         if (s.openbot_connected) {
           cb.className = "badge ok";
-          cb.textContent = "OpenBot 已连接";
+          cb.innerHTML = '<span class="status-dot" aria-hidden="true"></span><span>OpenBot 已连接</span>';
         } else {
           cb.className = "badge danger";
-          cb.textContent = "OpenBot 未连接";
+          cb.innerHTML = '<span class="status-dot" aria-hidden="true"></span><span>OpenBot 未连接</span>';
         }
         $("subtitle").textContent =
           `上次检测：${serverData.checked_at || "-"} · 运行时长 ${serverData.uptime || "-"} · 点击卡片即可切换默认助手、放行白名单与全量转发`;
@@ -1109,7 +1767,7 @@
           const needGuide = !s.openbot_connected || (s.agent_count || 0) === 0;
           guideBox.open = needGuide;
           const gt = $("guideToggleText");
-          if (gt) gt.textContent = guideBox.open ? "收起指引 ▴" : "展开查看 ▾";
+          if (gt) gt.textContent = guideBox.open ? "收起指引" : "展开查看";
         }
 
         const targetDisplay = draft.target_agent ? draft.target_agent : "未固定（自动/指定）";
@@ -1161,7 +1819,7 @@
           return `
             <div class="item-card ${def ? "selected" : ""}">
               <div class="card-top">
-                <div>
+                <div style="min-width:0;flex:1;">
                   <div class="card-name">
                     <span>${escapeHtml(a.name)}</span>
                     ${def ? '<span class="badge ok">默认助手</span>' : ""}
@@ -1183,7 +1841,7 @@
               </div>
               <div class="card-actions">
                 <button type="button" class="sm ${def ? "primary" : ""}" data-act="set-default" data-name="${escapeHtml(a.name)}">
-                  ${def ? "✓ 已设为默认" : "设为默认助手"}
+                  ${def ? `${CHECK_SVG}<span>已设为默认</span>` : "设为默认助手"}
                 </button>
                 <button type="button" class="sm" data-act="probe" data-id="${escapeHtml(a.id)}">测连通</button>
               </div>
@@ -1258,7 +1916,7 @@
       function buildSessionCardHtml(s) {
         const isAllowed = draft.allowed_umos.has(s.umo);
         const isForward = draft.forward_umos.has(s.umo);
-        const typeCls = s.chat_type === "group" || s.chat_type === "channel" ? "purple" : (s.chat_type === "private" ? "accent" : "muted");
+        const typeCls = s.chat_type === "group" || s.chat_type === "channel" ? "purple" : (s.chat_type === "private" ? "" : "muted");
         const cardCls = isForward ? "forward" : (isAllowed ? "allowed" : "");
         const displayTitle = s.title ? `${s.title} (${s.target_id})` : s.target_id;
         return `
@@ -1275,10 +1933,10 @@
             </div>
             <div class="card-actions">
               <button type="button" class="sm ${isAllowed ? "ok-btn" : ""}" data-sact="toggle-allow" data-umo="${escapeHtml(s.umo)}">
-                ${isAllowed ? "✓ 已放行白名单" : "放行白名单"}
+                ${isAllowed ? `${CHECK_SVG}<span>已放行白名单</span>` : "放行白名单"}
               </button>
               <button type="button" class="sm ${isForward ? "purple-btn" : ""}" data-sact="toggle-fwd" data-umo="${escapeHtml(s.umo)}">
-                ${isForward ? "✓ 已全量转发" : "全量转发"}
+                ${isForward ? `${CHECK_SVG}<span>已全量转发</span>` : "全量转发"}
               </button>
             </div>
           </div>
@@ -1348,7 +2006,8 @@
               <div class="adapter-group">
                 <div class="adapter-head" data-toggle-adapter="${escapeHtml(ad)}">
                   <div class="adapter-title">
-                    <span>${isCollapsed ? "▸" : "▾"} ${escapeHtml(ad)}</span>
+                    ${isCollapsed ? CARET_SVG : CARET_OPEN_SVG}
+                    <span>${escapeHtml(ad)}</span>
                     <span class="badge muted">${items.length} 个会话</span>
                     ${grpCnt ? `<span class="badge purple">群/频道 ${grpCnt}</span>` : ""}
                     ${priCnt ? `<span class="badge">私聊 ${priCnt}</span>` : ""}
@@ -1356,7 +2015,7 @@
                   <span style="font-size:12px;color:var(--text-muted);">${isCollapsed ? "点击展开" : "点击收起"}</span>
                 </div>
                 <div class="adapter-body ${isCollapsed ? "collapsed" : ""}">
-                  <div class="grid-cards" style="margin-bottom:${hiddenCnt > 0 ? "8px" : "0"};">
+                  <div class="grid-cards" style="margin-bottom:${hiddenCnt > 0 ? "10px" : "0"};">
                     ${visibleItems.map(buildSessionCardHtml).join("")}
                   </div>
                   ${hiddenCnt > 0 ? `<button type="button" class="sm" data-expand-adapter="${escapeHtml(ad)}">展开其余 ${hiddenCnt} 个会话</button>` : ""}
@@ -1588,11 +2247,19 @@
       }
 
       function bindUI() {
+        const themeBtn = $("btnTheme");
+        if (themeBtn) {
+          themeBtn.addEventListener("click", () => {
+            const cur = document.documentElement.getAttribute("data-theme") || "dark";
+            applyTheme(cur === "dark" ? "light" : "dark");
+          });
+        }
+
         const guideBox = $("guideBox");
         if (guideBox) {
           guideBox.addEventListener("toggle", () => {
             const gt = $("guideToggleText");
-            if (gt) gt.textContent = guideBox.open ? "收起指引 ▴" : "展开查看 ▾";
+            if (gt) gt.textContent = guideBox.open ? "收起指引" : "展开查看";
           });
           const summary = guideBox.querySelector("summary");
           if (summary) {
@@ -1693,6 +2360,7 @@
       }
 
       async function boot() {
+        syncThemeIcons();
         bindUI();
         bridge = window.AstrBotPluginView || window.AstrBotPluginPage;
         if (!bridge || typeof bridge.apiGet !== "function") {
@@ -1704,13 +2372,13 @@
           if (typeof bridge.getContext === "function") {
             const ctx = bridge.getContext();
             if (ctx && typeof ctx.isDark === "boolean") {
-              document.documentElement.setAttribute("data-theme", ctx.isDark ? "dark" : "light");
+              applyTheme(ctx.isDark ? "dark" : "light");
             }
           }
           if (typeof bridge.onContextChange === "function") {
             bridge.onContextChange((ctx) => {
               if (ctx && typeof ctx.isDark === "boolean") {
-                document.documentElement.setAttribute("data-theme", ctx.isDark ? "dark" : "light");
+                applyTheme(ctx.isDark ? "dark" : "light");
               }
             });
           }

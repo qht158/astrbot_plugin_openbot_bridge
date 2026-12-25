@@ -204,7 +204,7 @@ def test_web_api_routes_and_view_manifest() -> None:
 
     root = Path(__file__).resolve().parent.parent
     meta = yaml.safe_load((root / "metadata.yaml").read_text(encoding="utf-8"))
-    assert meta["version"] == "1.8.1"
+    assert meta["version"] == "1.8.2"
     assert isinstance(meta.get("views"), list) and len(meta["views"]) == 1
     assert meta["views"][0]["name"] == "dashboard"
     assert meta["views"][0]["target"] == "plugin_page"

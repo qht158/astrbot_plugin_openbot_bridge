@@ -23,7 +23,7 @@ help: |
   /ask status            查看 OpenBot 连接状态和可用智能体
   /ask umo               查看当前会话 UMO（主动推送时要用）
   权限：默认仅管理员可用；可在插件配置里放开或加白名单。
-version: 1.8.1
+version: 1.8.2
 author: qht158
 repo: https://github.com/qht158/astrbot_plugin_openbot_bridge
 astrbot_version: ">=4.27,<5"

@@ -2,6 +2,13 @@
 
 所有重要变更均记录于此。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.8.2] - 2026-12-25
+
+### 优化
+
+- **独立可视化管理面板全面翻新（`views/dashboard/index.html`）**：升级为深石板暗色与温润浅灰亮色双主题，采用湖青主色与晴蓝语义分层，新增紧凑品牌顶栏、手动深浅主题切换（与宿主主题实时联动）、`tabular-nums` 四联 KPI 概览条与现代圆角分段标签栏，全量采用统一描边内联 SVG 图标并优化窄屏响应式排版。
+- **原生插件配置弹窗体验升级（`_conf_schema.json`）**：补全高级分组折叠（`collapsed`）、开关联动显隐（`condition`）、中文选项标签（`labels`）、数值滑块（`slider`）与重点开关高亮提醒（`obvious_hint`），所有配置键名与默认值保持 100% 向下兼容。
+
 ## [1.8.1] - 2026-12-18
 
 ### 修复
