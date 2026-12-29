@@ -23,7 +23,7 @@ class StubClient:
             {"id": "ag-1", "name": "AgentA"},
             {"id": "ag-2", "name": "AgentB"},
             {"id": "ag-3", "name": "AgentBFlash"},
-            {"id": "ag-4", "name": "AgentD"},
+            {"id": "ag-4", "name": "Kimi"},
         ]
         self.sent: list[tuple[str, str]] = []
         self.interrupted: list[tuple[str, str]] = []
@@ -269,10 +269,10 @@ async def test_push_text_retry_and_push_media(
 async def test_pick_agents_ambiguity_and_default_selection() -> None:
     plugin, _ = make_plugin({"bridge_general": {"target_agent": ""}})
     agents = [
-        {"id": "a1", "name": "AgentBeta"},
-        {"id": "a2", "name": "AgentBetaFlash"},
+        {"id": "a1", "name": "AgentB"},
+        {"id": "a2", "name": "AgentBFlash"},
     ]
-    picked, err = plugin._pick_agents(agents, "AgentBe")
+    picked, err = plugin._pick_agents(agents, "Agent")
     assert picked == []
     assert "匹配到多个助手" in err
 

@@ -9,7 +9,7 @@
 绝不在派单时就起表，否则慢任务还没跑完窗口就空 flush 了。
 
 夜间免打扰：命中时段且任务不紧急时，relay 自动降级成 silent，
-只把内容写进主代理的对话上下文并标注「免打扰时段已静默留档」，不唤醒她也不推 QQ。
+只把内容写进宿主主代理的对话上下文并标注「免打扰时段已静默留档」，不唤醒她也不推 QQ。
 """
 
 from __future__ import annotations
@@ -21,7 +21,15 @@ from dataclasses import dataclass, field
 from datetime import datetime, time as dt_time
 from typing import Any, Awaitable, Callable
 
-from .utils import bridge_log, clamp_value, normalize_delivery_mode, preview, text_hash
+from .utils import (
+    as_bool,
+    as_int,
+    bridge_log,
+    clamp_value,
+    normalize_delivery_mode,
+    preview,
+    text_hash,
+)
 
 DEFAULT_QUIET_RANGE = "23:30-08:00"
 QUIET_MARKER = "[免打扰时段已静默留档]"
@@ -76,9 +84,9 @@ def quiet_degraded(
     now: datetime | None = None,
 ) -> bool:
     """按配置判断这次 relay 是否应降级成 silent。"""
-    if not bool(cfg("batcher", "quiet_hours_enabled", False)):
+    if not as_bool(cfg("batcher", "quiet_hours_enabled", False), False):
         return False
-    if urgent and bool(cfg("batcher", "quiet_hours_exempt_urgent", True)):
+    if urgent and as_bool(cfg("batcher", "quiet_hours_exempt_urgent", True), True):
         return False
     return is_quiet_hour(
         now,
@@ -121,9 +129,16 @@ class BatchManager:
         self._relay_handler = relay_handler
         self._silent_writer = silent_writer
         self._direct_sender = direct_sender
-        self._batches: dict[str, _Batch] = {}
+        # 批次按 (umo, batch_id) 隔离：同一个 batch_id 出现在不同会话时，
+        # 绝不能共用状态、计时器或汇总内容（否则 A 会话的结果会串到 B 会话里）。
+        self._batches: dict[tuple[str, str], _Batch] = {}
         self._timers: set[asyncio.Task[Any]] = set()
         self._closed = False
+
+    @staticmethod
+    def _key(umo: Any, batch_id: Any) -> tuple[str, str]:
+        """批次的唯一键：会话 + 批次号。"""
+        return (str(umo or "").strip(), str(batch_id or "").strip())
 
     # ---------------- 配置 ----------------
     def window_seconds(self) -> float:
@@ -140,16 +155,15 @@ class BatchManager:
     ) -> bool:
         """登记一个批次；单任务（expected_count <= 1）直接返回 False，不进汇聚器。"""
         batch_id = str(batch_id or "").strip()
-        try:
-            expected = int(expected_count or 0)
-        except (TypeError, ValueError):
-            expected = 0
+        expected = as_int(expected_count, 0)
+        umo = str(umo or "").strip()
         if not batch_id or expected <= 1 or not umo or self._closed:
             return False
         self._prune()
-        existing = self._batches.get(batch_id)
+        key = self._key(umo, batch_id)
+        existing = self._batches.get(key)
         if existing is None:
-            self._batches[batch_id] = _Batch(
+            self._batches[key] = _Batch(
                 batch_id=batch_id,
                 umo=umo,
                 expected_count=expected,
@@ -170,8 +184,15 @@ class BatchManager:
 
     # ---------------- 结果登记 ----------------
     def should_buffer(self, record: Any) -> bool:
-        """这条任务是否该进汇聚器（relay 模式、未 flush 的多任务批次）。"""
-        batch = self._batches.get(str(getattr(record, "batch_id", "") or ""))
+        """这条任务是否该进汇聚器（relay 模式、未 flush 的多任务批次）。
+
+        查不到 (会话, 批次号) 对应的批次一律不汇聚：
+        别的会话用了同一个 batch_id 时，绝不能把结果塞进别人的批次。
+        """
+        key = self._key(
+            getattr(record, "umo", ""), getattr(record, "batch_id", "")
+        )
+        batch = self._batches.get(key)
         if batch is None or batch.flushed or self._closed:
             return False
         return (
@@ -192,7 +213,9 @@ class BatchManager:
         status = str(getattr(record, "status", "") or "")
         if status not in FINAL_STATES:
             return False
-        batch = self._batches[str(getattr(record, "batch_id", "") or "")]
+        batch = self._batches[
+            self._key(getattr(record, "umo", ""), getattr(record, "batch_id", ""))
+        ]
         short = str(getattr(record, "short_id", "") or "")
         batch.results[short] = {
             "short_id": short,
@@ -273,7 +296,9 @@ class BatchManager:
         await self._relay(batch, summary)
 
     async def _relay(self, batch: _Batch, summary: str) -> None:
-        allow_fallback = bool(self._cfg("subagent", "relay_fallback_to_direct", True))
+        allow_fallback = as_bool(
+            self._cfg("subagent", "relay_fallback_to_direct", True), True
+        )
         handler = self._relay_handler
         if handler is None:
             if allow_fallback:

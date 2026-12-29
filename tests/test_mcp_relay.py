@@ -195,7 +195,7 @@ class TestRelayAndSilentModes:
 
     @pytest.mark.asyncio
     async def test_relay_mode_no_reply_silent(self, mock_callback_request, mock_callback_conn):
-        """relay 模式：主代理选择 [NO_REPLY] 暂不打扰用户（silent=True）。"""
+        """relay 模式：宿主主代理选择 [NO_REPLY] 暂不打扰用户（silent=True）。"""
         mock_callback_request.return_value = (200, {
             "status": "ok",
             "relayed": True,
@@ -222,15 +222,15 @@ class TestRelayAndSilentModes:
             umo="aiocqhttp:FriendMessage:123456",
             text="静默记录",
             delivery_mode="silent",
-            sender_name="AgentB",
+            sender_name="Kimi",
         )
 
-        assert "已静默写入主代理对话上下文" in result
+        assert "已静默写入宿主主代理对话上下文" in result
         assert "同步状态：成功" in result
         call_args = mock_callback_request.call_args
         payload = call_args.kwargs.get("json_body", {})
         assert payload.get("delivery_mode") == "silent"
-        assert payload.get("sender_name") == "AgentB"
+        assert payload.get("sender_name") == "Kimi"
 
     @pytest.mark.asyncio
     async def test_silent_mode_failed(self, mock_callback_request, mock_callback_conn):
@@ -246,7 +246,7 @@ class TestRelayAndSilentModes:
             delivery_mode="silent",
         )
 
-        assert "已静默写入主代理对话上下文" in result
+        assert "已静默写入宿主主代理对话上下文" in result
         assert "同步状态：失败" in result
 
 
@@ -352,7 +352,7 @@ class TestRedLineSafetyRule:
             umo="aiocqhttp:FriendMessage:123456",
             text="私下悄悄话",
             mode="relay",
-            sender_name="AgentD",
+            sender_name="AgentE",
         )
 
         assert "禁止降级 OpenAPI 直发" in result
@@ -369,7 +369,7 @@ class TestRedLineSafetyRule:
             umo="aiocqhttp:FriendMessage:123456",
             text="静默留档",
             mode="silent",
-            sender_name="AgentE",
+            sender_name="AgentM",
         )
 
         assert "禁止降级 OpenAPI 直发" in result
@@ -408,7 +408,7 @@ class TestAstrbotWhisper:
             sender_name="AgentG",
         )
 
-        assert "已静默写入主代理对话上下文" in result
+        assert "已静默写入宿主主代理对话上下文" in result
         call_args = mock_callback_request.call_args
         payload = call_args.kwargs.get("json_body", {})
         assert payload.get("delivery_mode") == "silent"

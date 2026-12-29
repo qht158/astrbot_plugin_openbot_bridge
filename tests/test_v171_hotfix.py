@@ -125,7 +125,7 @@ async def test_diag_backward_compat_minimal_stub() -> None:
 # ----------------------------------------------------------------------
 def test_strip_system_tags_variants() -> None:
     raw = (
-        "可以 <system_reminder>User ID: 100001, Nickname: TestUser\n"
+        "可以 <system_reminder>User ID: 100001, Nickname: 测试用户\n"
         "Current datetime: 2026-12-14 16:04 (CST), Weekday: Monday</system_reminder>"
     )
     assert strip_system_tags(raw) == "可以"
@@ -146,7 +146,7 @@ async def test_inbound_history_and_reference_strip_system_reminder() -> None:
         {
             "role": "user",
             "content": (
-                "帮我看看这个 <system_reminder>User ID: 100001, Nickname: TestUser\n"
+                "你帮我看看 <system_reminder>User ID: 100001, Nickname: 测试用户\n"
                 "Current datetime: 2026-12-14 14:25 (CST)</system_reminder>"
             ),
         },
@@ -165,7 +165,7 @@ async def test_inbound_history_and_reference_strip_system_reminder() -> None:
     )
     reply = Reply(
         message_str="被引用的正文 <system_reminder>hidden</system_reminder>",
-        sender_nickname="测试用户A",
+        sender_nickname="小橘嘰",
     )
     ev = FakeEvent(umo="qq:FriendMessage:100001", components=[reply])
 
@@ -173,6 +173,6 @@ async def test_inbound_history_and_reference_strip_system_reminder() -> None:
     assert "<system_reminder>" not in ctx.full_text
     assert "100001" not in ctx.full_text
     assert "纯系统注入" not in ctx.full_text
-    assert "用户：帮我看看这个" in ctx.history_block
-    assert "助手：收到，我来帮你看～" in ctx.history_block
-    assert "发言人「测试用户A」：被引用的正文" in ctx.reference_block
+    assert "用户：你帮我看看" in ctx.history_block
+    assert "宿主主代理：收到，我来帮你看～" in ctx.history_block
+    assert "发言人「小橘嘰」：被引用的正文" in ctx.reference_block

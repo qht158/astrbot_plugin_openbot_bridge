@@ -21,6 +21,8 @@ import aiohttp
 
 from .utils import (
     CLIENT_MESSAGE_PREFIX,
+    as_float,
+    as_int,
     backoff_seconds,
     clamp_poll_interval,
     clamp_timeout,
@@ -119,11 +121,19 @@ class OpenBotClient:
         return self._session
 
     async def close(self) -> None:
-        if self._session is not None and self._owns_session and not self._session.closed:
-            try:
-                await self._session.close()
-            except Exception:  # noqa: BLE001
-                pass
+        session = self._session
+        if session is None:
+            return
+        if not self._owns_session:
+            # 外部注入的 session 归调用方所有，不代为关闭
+            return
+        self._session = None
+        if session.closed:
+            return
+        try:
+            await session.close()
+        except Exception:  # noqa: BLE001
+            pass
 
     # ------------------------------------------------------------------
     # 连接信息
@@ -216,6 +226,14 @@ class OpenBotClient:
         force_reconnect = False
 
         for attempt in range(1, max(1, attempts) + 1):
+            # 截止时间要管住单次请求和退避，否则总预算会被 60 秒会话超时 + 退避拖穿
+            request_timeout: aiohttp.ClientTimeout | None = None
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError(f"OpenBot 请求已超过总预算：{last_error or path}")
+                request_timeout = aiohttp.ClientTimeout(total=max(0.5, remaining))
+
             try:
                 base_url, token = self._connection(force=force_reconnect)
                 force_reconnect = False
@@ -235,6 +253,7 @@ class OpenBotClient:
                         "Accept": "application/json",
                     },
                     json=json_body,
+                    timeout=request_timeout,
                 ) as response:
                     status = response.status
                     body_text = await response.text()
@@ -245,21 +264,21 @@ class OpenBotClient:
                     raise RuntimeError(f"连不上 OpenBot 本机接口：{last_error}") from exc
                 if attempt == 1:
                     self.invalidate()
-                await asyncio.sleep(backoff_seconds(attempt))
+                await self._sleep_within(backoff_seconds(attempt), deadline)
                 continue
 
             if status == 401 and attempt < attempts:
                 self.last_error = "HTTP 401（令牌可能已更换，重读连接文件）"
                 self.invalidate()
                 force_reconnect = True
-                await asyncio.sleep(0.2)
+                await self._sleep_within(0.2, deadline)
                 continue
 
             if (status == 429 or 500 <= status < 600) and attempt < attempts:
                 self.last_error = f"HTTP {status}"
                 if self._expired(deadline):
                     return status, self._parse(body_text)
-                await asyncio.sleep(backoff_seconds(attempt))
+                await self._sleep_within(backoff_seconds(attempt), deadline)
                 continue
 
             if status >= 400:
@@ -283,11 +302,22 @@ class OpenBotClient:
     def _expired(deadline: float | None) -> bool:
         return deadline is not None and time.monotonic() >= deadline
 
+    @staticmethod
+    async def _sleep_within(seconds: float, deadline: float | None) -> None:
+        """退避等待，但绝不超过总预算。"""
+        if deadline is None:
+            await asyncio.sleep(seconds)
+            return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return
+        await asyncio.sleep(min(seconds, remaining))
+
     # ------------------------------------------------------------------
     # 智能体
     # ------------------------------------------------------------------
     async def list_agents(self, force_refresh: bool = False) -> list[dict[str, Any]]:
-        ttl = max(0.0, float(self._cfg("openbot", "agents_cache_seconds", 30) or 0))
+        ttl = max(0.0, as_float(self._cfg("openbot", "agents_cache_seconds", 30), 30.0))
         now = time.monotonic()
         if not force_refresh and self._agents and now - self._agents_at < ttl:
             return list(self._agents)
@@ -350,12 +380,28 @@ class OpenBotClient:
                 return str(direct)
         raise RuntimeError(f"OpenBot 没有返回投递 ID：{preview(str(data), 300)}")
 
-    async def get_pending(self, agent_id: str) -> dict[str, Any]:
+    async def get_pending(self, agent_id: str, *, deadline: float | None = None) -> dict[str, Any]:
         path = _PENDING_PATH.format(agent_id=quote(str(agent_id), safe=""))
-        status, data = await self.request("GET", path)
+        status, data = await self.request("GET", path, deadline=deadline)
         if status != 200 or not isinstance(data, dict):
             return {}
         return data
+
+    async def get_pending_checked(
+        self, agent_id: str, *, deadline: float | None = None
+    ) -> tuple[bool, dict[str, Any]]:
+        """探测待办项，同时告诉调用方“到底连没连上”。
+
+        get_pending() 把 404 / 连不上都压成 {}，面板不能把它当成“空闲可用”。
+        """
+        path = _PENDING_PATH.format(agent_id=quote(str(agent_id), safe=""))
+        try:
+            status, data = await self.request("GET", path, deadline=deadline, attempts=2)
+        except Exception:  # noqa: BLE001
+            return False, {}
+        if status != 200 or not isinstance(data, dict):
+            return False, {}
+        return True, data
 
     async def interrupt_delivery(self, agent_id: str, delivery_id: str) -> bool:
         """请求 OpenBot 停止某次投递；旧版本没有该接口时安静返回 False。"""
@@ -399,7 +445,9 @@ class OpenBotClient:
             5.0,
         )
         max_interval = max(interval, min(max_interval, 60.0))
-        probe_every = max(1, int(pending_every or self._cfg("openbot", "poll_pending_every", 4) or 4))
+        probe_every = max(
+            1, as_int(pending_every, as_int(self._cfg("openbot", "poll_pending_every", 4), 4))
+        )
 
         started = time.monotonic()
         deadline = started + timeout
@@ -411,7 +459,11 @@ class OpenBotClient:
         last_fingerprint = ""
 
         while time.monotonic() < deadline:
-            status, data = await self.request("GET", path, deadline=deadline)
+            try:
+                status, data = await self.request("GET", path, deadline=deadline)
+            except TimeoutError:
+                # 总预算已用尽：交给下面统一的超时提示
+                break
             if status == 404:
                 raise RuntimeError(f"投递记录已不存在（delivery {delivery_id[:8]}）")
             if status != 200:
@@ -444,7 +496,7 @@ class OpenBotClient:
             polls += 1
             if state in _RUNNING_STATES and polls % probe_every == 0 and on_pending is not None:
                 try:
-                    pending = await self.get_pending(agent_id)
+                    pending = await self.get_pending(agent_id, deadline=deadline)
                 except Exception:  # noqa: BLE001
                     pending = {}
                 fingerprint = pending_fingerprint(pending)

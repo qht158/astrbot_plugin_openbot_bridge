@@ -2,6 +2,17 @@
 
 所有重要变更均记录于此。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.0.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.8.3] - 2026-12-29
+
+### 修复与安全加固
+
+- **多伙伴批次按会话严格隔离（`bridge/batcher.py`）**：批次缓存改为 `(umo, batch_id)` 复合键，消除不同会话碰巧复用同一 `batch_id` 时的串台风险，保留同批首个终态起表、整批立即汇总与迟到单发机制。
+- **任务提交与限流原子化（`bridge/tasks.py`）**：为提交前冷却、去重、活动上限校验、投递与状态登记增加统一提交锁，防止并发请求绕过上限或重复派单；取消操作仅作用于活动态任务，不再误改终态记录；短号检索精确匹配优先并拒绝歧义前缀。
+- **回调管理接口门禁统一与脚本运行收口（`bridge/callback.py`）**：将 MCP 连通性测试（`action=test`）纳入统一的 `allow_management_ops` 门禁，拒绝时写审计日志且零副作用；技能写操作严格校验布尔参数并在备份失败时 fail-closed；为技能脚本新增 stdout/stderr 各 2MB 硬上限、超时/取消清理进程树及敏感环境变量过滤。
+- **回传超时语义与失败状态诚实上报（`bridge/relay.py`、`bridge/client.py`）**：区分等锁忙碌与执行超时并共享全程总截止时间；宿主主代理回复但未执行任何实际发送动作时如实返回失败，不再静默吞丢结果；面板探活不可达时明确展示「探测失败」。
+- **布尔/数值配置解析与脱敏强化（`bridge/utils.py`、`bridge/inbound.py`、`bridge/dashboard.py`）**：统一迁移至严格类型解析，修复 `bool("false")` 误判及 `0` 配置值被默认值吞掉的问题；扩展日志脱敏规则覆盖常见 Token、密钥与裸 JWT。
+- **配套 MCP 服务端加固（`astrbot_mcp_server.py`）**：限制 `api_key_file` 读取范围至受控根目录并校验体积上限；长文本智能分段逐行跟踪代码块围栏，切分后自动闭合与重开语言标签；命令执行支持规范化防绕过与自定义黑白名单。
+
 ## [1.8.2] - 2026-12-25
 
 ### 优化
@@ -19,7 +30,7 @@
 
 ### 新增
 
-- **独立可视化管理面板（`views/dashboard/index.html`、`bridge/dashboard.py`）**：按 AstrBot 官方视图规范在后台新增「扩展功能 → OpenBot 桥接面板」，自适应深浅主题，采用多列紧凑卡片网格与分适配器分组布局，内置可折叠的新手安装与 OpenBot 接入教程（未连接或 0 助手时自动展开）。
+- **独立可视化管理面板（`views/dashboard/index.html`、`bridge/dashboard.py`）**：按 AstrBot 官方视图规范在后台新增「扩展功能 → OpenBot 桥接面板」，自适应深浅主题，采用多列紧凑卡片网格与分适配器分组布局。
   - **OpenBot 助手自动检测与点选**：实时拉取本机已开启 Local scripts 的 OpenBot 助手，卡片展示在途任务数与例程数，支持一键设为默认目标助手、清空默认、探测连通性与配置子代理分工提示。
   - **群频道与会话权限可视化选择**：自动扫描 AstrBot 本机已接入的群聊、频道与私聊会话（支持按适配器与群/私聊筛选，并支持手动补录新群 UMO），一键切换「放行白名单」与「全量转发」，告别手抄 UMO。
   - **回传策略与任务监测**：可视化配置异步回传模式（`relay / direct / silent`）、夜间免打扰、进度心跳、入站上下文与限流护栏，实时查看在途/近期投递记录并一键取消卡住任务。
@@ -55,7 +66,7 @@
 ### 新增
 
 - **三种回传方式（`delivery_mode`）**：后台任务、子代理工具、`/v1/im/send` 都可以指定结果怎么回到用户眼前。
-  - **`relay`（新的默认值）**：先私信唤醒宿主主代理，把报告交给她，由她**用自己的口吻**决定怎么说；她觉得不值得打扰用户就回 `[NO_REPLY]`，系统一个字节都不发；需要附图/语音时可用 `send_message_to_user` 直接发本地文件。
+  - **`relay`（新的默认值）**：先私信唤醒宿主主代理（宿主主代理），把报告交给她，由她**用自己的口吻**决定怎么说；她觉得不值得打扰用户就回 `[NO_REPLY]`，系统一个字节都不发；需要附图/语音时可用 `send_message_to_user` 直接发本地文件。
   - **`direct`**：插件直接把原文发到会话，v1.5.x 的旧行为，完全向后兼容（老任务记录没有该字段时也按 direct 处理）。
   - **`silent`**：只把内容写进对话上下文，**绝不发 QQ、绝不降级成直发**，适合纯记录。
 - **`subagent.async_delivery_mode`**（默认 `relay`）：异步/转后台投递的默认方式；LLM 工具 `openbot_delegate` / `openbot_delegate_async` 新增可选 `delivery_mode` 参数可单次覆盖。
@@ -68,7 +79,7 @@
 
 - **不抢会话**：relay 与宿主主代理共用 `session_lock_manager` 会话锁，串行执行，避免她这轮写历史时报 `ConversationConflictError`；`/v1/im/send` 专用 `defer_if_busy`，探测 0.05 秒就返回 `{"ok": true, "deferred": true, "mode": "relay"}`，实际投递在后台排队（最长 600 秒）。
 - **不新建会话**：当前 UMO 没有对话就直接跳过（或按配置直发），不干扰伙伴插件的窗口初始化。
-- **防递归**：relay 构建主代理时摘掉 `openbot_*` / `transfer_to_*` / `helper_*` 工具，并强制 `streaming_response=False`、`call_request_hook=False`、`add_cron_tools=False`、`max_steps≤8`。
+- **防递归**：relay 构建主代理时摘掉 `openbot_*` / `transfer_to_*` / `maid_*` 工具，并强制 `streaming_response=False`、`call_request_hook=False`、`add_cron_tools=False`、`max_steps≤8`。
 - **不污染人设**：relay 指令只写进当轮 `prompt`，绝不改 `system_prompt`。
 - **上下文标签区分来源**：背景回传按 `direct` / `relay` / `silent` 分别标 `[OpenBot 后台回传 · 已自动发给用户]`、`[OpenBot 私信回传 · 已由你转述给用户]`、`[OpenBot 静默私聊 · 用户未看到 · …]`。
 - **无扰过程**：`silent` / `relay` 模式下不再发「仍在后台运行」「已停止」这类过程提示，由主代理统一说话。
@@ -164,7 +175,7 @@
 
 ### 变更
 
-- 同步 `astrbot_push.ps1` 到 `%USERPROFILE%\OpenBot\Shared\` 供 OpenBot 侧直接调用。
+- 同步 `astrbot_push.ps1` 到 `<OPENBOT_SHARED>\` 供 OpenBot 侧直接调用。
 
 ---
 
@@ -201,8 +212,8 @@
 
 - `/ask status` 子命令：查看 OpenBot 连接状态与可用智能体列表。
 - `/ask umo` 子命令：查看当前会话 UMO。
-- `@名字` 路由：`/ask @AgentB 问题` 指定智能体，找不到/未开 Local scripts 明确报错不再静默改派。
-- `target_agent` 配置项：默认智能体名字或 ID（默认留空自动选唯一可用）。
+- `@名字` 路由：`/ask @Kimi 问题` 指定智能体，找不到/未开 Local scripts 明确报错不再静默改派。
+- `target_agent` 配置项：默认智能体名字或 ID（默认 `AgentA`）。
 - `only_admin` 配置项：默认 `true`，仅管理员可用。
 - 长文本分段发送（1800 字上限）。
 - 后台任务机制：投递与等待全后台跑，回答好再 `context.send_message` 发回，不占用命令管线。

@@ -1,4 +1,4 @@
-"""v1.8.0 宿主同步群聊直连（RelayDispatcher.ask / POST /v1/host/chat / astrbot_host_chat）测试。"""
+"""v1.7.2 宿主同步群聊直连（RelayDispatcher.ask / POST /v1/host/chat / astrbot_host_chat）测试。"""
 
 from __future__ import annotations
 

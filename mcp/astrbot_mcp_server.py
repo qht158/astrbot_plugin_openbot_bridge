@@ -21,9 +21,9 @@ Scheme 2 (OpenAPI Slash Command Runner):
     and -ApiKeyFile fallback. Prefers local callback POST /v1/im/send (no OpenAPI Key needed!).
     v1.6.0+: adds delivery_mode ("direct" | "relay" | "silent"), sender_name, relay_hint.
       - "direct" (default): send directly to user QQ (original behavior), with OpenAPI fallback.
-      - "relay": private relay to the host main agent to decide how to tell the user (no OpenAPI fallback).
-      - "silent": silently write to the host main agent's conversation context without notifying user (no OpenAPI fallback).
-  - astrbot_whisper: Dedicated tool for private messages to the host main agent (relay/silent only, never direct).
+      - "relay": private relay to 宿主主代理 for her to decide how to tell the user (no OpenAPI fallback).
+      - "silent": silently write to 宿主主代理's conversation context without notifying user (no OpenAPI fallback).
+  - astrbot_whisper: Dedicated tool for private messages to 宿主主代理 (relay/silent only, never direct).
   - astrbot_host_chat: Synchronous direct chat with the host main agent (returns reply text to OpenBot without sending to IM).
   - astrbot_reload_plugin: Whitelist-only single-plugin hot reload via POST /api/v1/plugins/reload
     (requires ASTRBOT_API_KEY with plugin scope; never exposes disable/uninstall/restart).
@@ -45,6 +45,20 @@ mcp = FastMCP("astrbot_tools")
 
 ASTRBOT_BASE_URL = os.environ.get("ASTRBOT_BASE_URL", "http://127.0.0.1:6185").rstrip("/")
 BLOCKED_COMMANDS = {"/ask", "/问openbot", "/问助手"}
+# 允许额外补充阻断指令（逗号分隔），避免桥接插件新增别名后这里漏网
+for _extra in os.environ.get("ASTRBOT_BLOCKED_COMMANDS", "").split(","):
+    _extra = _extra.strip().lower()
+    if _extra:
+        BLOCKED_COMMANDS.add(_extra if _extra.startswith("/") else f"/{_extra}")
+# 指令白名单（逗号分隔，如 "/sts2c,/weather"）；设置后 astrbot_run_command 只能跑这些指令
+ALLOWED_COMMANDS = {
+    item.strip().lower() if item.strip().startswith("/") else f"/{item.strip().lower()}"
+    for item in os.environ.get("ASTRBOT_ALLOWED_COMMANDS", "").split(",")
+    if item.strip()
+}
+# 允许 api_key_file 落在的根目录（除 OpenBot 自己的数据目录外，可用环境变量追加）
+_DENIED_KEY_DIR_NAMES = {"automation", "astrbot_callback"}
+_MAX_KEY_FILE_BYTES = 4096
 
 
 def _callback_dir() -> Path:
@@ -73,11 +87,59 @@ def _read_callback_conn() -> tuple[str, str]:
     )
 
 
+def _allowed_key_roots() -> list[Path]:
+    roots: list[Path] = []
+    try:
+        roots.append(_callback_dir().parent)
+    except Exception:  # noqa: BLE001
+        pass
+    for item in os.environ.get("ASTRBOT_KEY_FILE_ROOTS", "").split(os.pathsep):
+        item = item.strip()
+        if item:
+            roots.append(Path(item))
+    return roots
+
+
+def _key_path_allowed(path: Path) -> bool:
+    """api_key_file 只能指向 OpenBot 自己的目录（且不在 token 目录下），否则拒绝。"""
+    try:
+        resolved = path.resolve()
+    except OSError:
+        return False
+    if not resolved.is_file():
+        return False
+    try:
+        if resolved.stat().st_size > _MAX_KEY_FILE_BYTES:
+            return False
+    except OSError:
+        return False
+    if any(part.lower() in _DENIED_KEY_DIR_NAMES for part in resolved.parts):
+        return False
+    for root in _allowed_key_roots():
+        try:
+            resolved.relative_to(root.resolve())
+        except (OSError, ValueError):
+            continue
+        return True
+    return False
+
+
 def _read_openapi_key(api_key_file: str = "") -> str:
+    """读取 OpenAPI Key：优先受控的 api_key_file，其次环境变量。
+
+    任意本地路径不再可读：只能读 OpenBot 数据目录下的密钥文件
+    （且不允许 automation / astrbot_callback 这两个放 token 的子目录）。
+    """
     if api_key_file:
-        p = Path(api_key_file)
-        if p.exists():
-            val = p.read_text(encoding="utf-8").strip()
+        try:
+            candidate = Path(api_key_file).expanduser()
+        except (OSError, ValueError, RuntimeError):
+            candidate = None
+        if candidate is not None and _key_path_allowed(candidate):
+            try:
+                val = candidate.read_text(encoding="utf-8").strip()
+            except OSError:
+                val = ""
             if val:
                 return val
     env_val = os.environ.get("ASTRBOT_API_KEY", "").strip()
@@ -129,33 +191,66 @@ async def _callback_request(
 
 
 def _split_text_smart(text: str, limit: int = 1800) -> list[str]:
-    """代码块围栏感知的智能分段：尽量在 ``` 外部的换行处切分。"""
+    """代码块围栏感知的智能分段：每段都保持 ``` 围栏闭合。
+
+    与旧版的区别：旧版只数窗口里的围栏个数，前段不补闭合、后段不重开，
+    代码块会被拦腰截断；这里逐行跟踪“当前是否在代码块里”，切分时前段补 ```，
+    后段用 ```+语言标签重开；超长单行先硬切。
+    """
     text = (text or "").strip()
     if not text:
         return []
     if len(text) <= limit:
         return [text]
+
     chunks: list[str] = []
-    remaining = text
-    while len(remaining) > 0:
-        if len(remaining) <= limit:
-            chunks.append(remaining)
-            break
-        window = remaining[:limit]
-        fence_count = window.count("```")
-        cut = limit
-        if fence_count % 2 == 1:
-            last_fence = window.rfind("```")
-            if last_fence > limit // 3:
-                cut = last_fence
-        else:
-            last_nl = window.rfind("\n")
-            if last_nl > limit // 3:
-                cut = last_nl
-        chunk = remaining[:cut].rstrip()
-        chunks.append(chunk)
-        remaining = remaining[cut:].lstrip("\n")
-    return chunks
+    lines: list[str] = []
+    size = 0
+    in_fence = False
+    lang = ""
+    close_cost = 5  # "\n```" 加换行余量
+
+    def flush() -> None:
+        nonlocal lines, size
+        if not lines:
+            return
+        body = "\n".join(lines).rstrip()
+        if in_fence:
+            body = f"{body}\n```"
+        if body.strip():
+            chunks.append(body)
+        lines = []
+        size = 0
+        if in_fence:
+            reopen = f"```{lang}"
+            lines = [reopen]
+            size = len(reopen) + 1
+
+    def push(piece: str) -> None:
+        nonlocal lines, size
+        reserve = close_cost if in_fence else 0
+        if lines and size + len(piece) + 1 + reserve > limit:
+            flush()
+        lines.append(piece)
+        size += len(piece) + 1
+
+    for raw_line in text.split("\n"):
+        pieces = [raw_line]
+        if len(raw_line) > limit:
+            step = max(1, limit - 16)
+            pieces = [raw_line[i : i + step] for i in range(0, len(raw_line), step)]
+        for piece in pieces:
+            push(piece)
+            stripped = piece.strip()
+            if stripped.startswith("```"):
+                if not in_fence:
+                    in_fence = True
+                    lang = stripped[3:].strip()
+                else:
+                    in_fence = False
+                    lang = ""
+    flush()
+    return [chunk for chunk in chunks if chunk.strip()]
 
 
 def _parse_sse_text(raw_body: str) -> str:
@@ -215,7 +310,7 @@ def _parse_sse_text(raw_body: str) -> str:
 
 @mcp.tool()
 async def astrbot_list_tools(keyword: str = "", kind: str = "all") -> str:
-    """列出 AstrBot当前已激活、可供 OpenBot 子代理直接调用的插件工具与 MCP 工具。
+    """列出 AstrBot（宿主主代理）当前已激活、可供 OpenBot 子代理直接调用的插件工具与 MCP 工具。
 
     自动过滤掉 openbot_* 工具以防止死循环。调用 astrbot_call_tool 前先用此工具查看名称与参数。
 
@@ -275,7 +370,7 @@ async def astrbot_describe_tool(tool_name: str) -> str:
     """查看 AstrBot 某个插件工具或 MCP 工具的完整描述与 JSON 参数 Schema。
 
     Args:
-        tool_name: 工具全名（例如 'demo_plugin_action' 或 'mcp__demo_mcp__search_memory'）
+        tool_name: 工具全名（例如 'sts2c_action' 或 'mcp__memos__search_memory'）
     """
     target = (tool_name or "").strip()
     if not target:
@@ -294,7 +389,7 @@ async def astrbot_describe_tool(tool_name: str) -> str:
 
 @mcp.tool()
 async def astrbot_call_tool(tool_name: str, arguments_json: str = "{}", umo: str = "") -> str:
-    """直接调用 AstrBot的某个插件工具或 mcp__* 工具（不经过AstrBot 主模型，零套娃循环）。
+    """直接调用 AstrBot（宿主主代理）的某个插件工具或 mcp__* 工具（不经过宿主主代理主模型，零套娃循环）。
 
     v1.5.0 新增：可选参数 umo，非空时在请求 JSON 中附带 "umo" 字段，配合插件端消除跨会话串号。
 
@@ -345,7 +440,7 @@ async def astrbot_call_tool(tool_name: str, arguments_json: str = "{}", umo: str
 
 @mcp.tool()
 async def astrbot_list_mcp_servers() -> str:
-    """列出 AstrBot配置与运行中的所有 MCP 服务、连接状态及其暴露的 MCP 工具。
+    """列出 AstrBot（宿主主代理）配置与运行中的所有 MCP 服务、连接状态及其暴露的 MCP 工具。
 
     所有敏感环境变量和请求头均已脱敏，不会暴露密钥。
     """
@@ -393,7 +488,7 @@ async def astrbot_call_mcp_tool(
     v1.5.0 新增：可选参数 umo，透传给回调端消除跨会话串号。
 
     Args:
-        server_name: AstrBot 中的 MCP 服务名（例如 'demo_mcp'），可通过 astrbot_list_mcp_servers 查看
+        server_name: AstrBot 中的 MCP 服务名（例如 'memos'），可通过 astrbot_list_mcp_servers 查看
         tool_name: 该 MCP 服务下的工具名（支持原始名如 'search_memory' 或全名）
         arguments_json: JSON 对象格式的参数，例如 '{"query": "喜好"}'；无参数传 '{}'
         umo: 可选，目标会话 UMO，透传给回调端
@@ -434,7 +529,7 @@ async def astrbot_call_mcp_tool(
 async def astrbot_manage_mcp_server(
     server_name: str, action: str, config_json: str = ""
 ) -> str:
-    """管理 AstrBot里的 MCP 服务：测试连通、启用、停用、重载、保存新配置或删除。
+    """管理 AstrBot（宿主主代理）里的 MCP 服务：测试连通、启用、停用、重载、保存新配置或删除。
 
     安全限制：禁止把 astrbot_mcp_server 自身注册回 AstrBot，且绝不回显密钥或环境变量。
 
@@ -488,9 +583,9 @@ async def astrbot_manage_mcp_server(
 
 @mcp.tool()
 async def astrbot_list_skills(active_only: bool = False, keyword: str = "") -> str:
-    """列出 AstrBot当前所有技能（含本地自建技能、内置技能和插件技能）及其启用状态与附属文件。
+    """列出 AstrBot（宿主主代理）当前所有技能（含本地自建技能、内置技能和插件技能）及其启用状态与附属文件。
 
-    调用或修改AstrBot 的技能前，先用本工具查看技能名与路径。
+    调用或修改宿主主代理的技能前，先用本工具查看技能名与路径。
 
     Args:
         active_only: 为 True 时只返回已启用的技能；默认 False 返回全部
@@ -537,7 +632,7 @@ async def astrbot_list_skills(active_only: bool = False, keyword: str = "") -> s
 
 @mcp.tool()
 async def astrbot_read_skill(name: str, relative_path: str = "SKILL.md") -> str:
-    """读取 AstrBot某个技能的 SKILL.md 正文或附属脚本/参考文件，供 OpenBot 直接按技能执行（技能调用）。
+    """读取 AstrBot（宿主主代理）某个技能的 SKILL.md 正文或附属脚本/参考文件，供 OpenBot 直接按技能执行（技能调用）。
 
     读完 SKILL.md 后，你可以按其中的步骤配合 astrbot_call_tool / astrbot_call_mcp_tool / astrbot_run_skill_script 完成技能执行。
 
@@ -636,9 +731,9 @@ async def astrbot_create_skill(
     overwrite: bool = False,
     activate: bool = True,
 ) -> str:
-    """在 AstrBot的本地技能目录创建或更新一个标准技能（SKILL.md + 可选附属文件）并自动启用。
+    """在 AstrBot（宿主主代理）的本地技能目录创建或更新一个标准技能（SKILL.md + 可选附属文件）并自动启用。
 
-    创建后AstrBot 下一轮对话就能直接发现并按 SKILL.md 使用该技能。
+    创建后宿主主代理下一轮对话就能直接发现并按 SKILL.md 使用该技能。
 
     Args:
         name: 技能名（仅允许小写字母、数字、点、下划线、连字符，1-64 字符，例如 'daily-brief'）
@@ -695,7 +790,7 @@ async def astrbot_manage_skill(
     content: str = "",
     confirm: bool = False,
 ) -> str:
-    """管理 AstrBot的已有技能：启用、停用、修改本地技能内文件或删除本地技能。
+    """管理 AstrBot（宿主主代理）的已有技能：启用、停用、修改本地技能内文件或删除本地技能。
 
     v1.5.0 新增：action='delete' 时可传 confirm=true 以通过配置 require_delete_confirm 的二次确认。
 
@@ -752,21 +847,30 @@ async def astrbot_run_command(
 ) -> str:
     """通过 AstrBot OpenAPI（POST /api/v1/chat）执行一条明确的 `/` 插件指令（方案 2）。
 
-    安全限制：command 必须以 `/` 开头，且禁止 `/ask` 等桥接指令，防止触发AstrBot 主模型套娃循环。
+    安全限制：command 必须以 `/` 开头，且禁止 `/ask` 等桥接指令，防止触发宿主主代理主模型套娃循环。
     需要配置带 chat 权限的 ASTRBOT_API_KEY（环境变量或 api_key_file）。
 
     Args:
-        command: 要执行的 AstrBot 插件指令，必须以 `/` 开头，例如 '/demo_plugin 状态'
+        command: 要执行的 AstrBot 插件指令，必须以 `/` 开头，例如 '/sts2c 状态'
         session_id: 可选 WebChat 会话 ID，默认 'openbot_cmd'
         username: 调用用户名（AstrBot OpenAPI 必填，默认 'openbot'；若 API Key 勾选 chat:admin 可传管理员用户名）
         api_key_file: 可选密钥文件路径（如 OpenBot Vault 提供的 ASTRBOT_API_KEY 路径）
     """
     cmd = (command or "").strip()
+    # 归一化：全角斜杠、首尾引号都当普通 `/` 指令处理，避免用变体绕过阻断名单
+    cmd = cmd.strip("\"'“”‘’")
+    cmd = cmd.replace("／", "/")
     if not cmd.startswith("/"):
         return "安全限制：astrbot_run_command 只允许执行以 `/` 开头的明确插件指令，不能发送普通聊天文本（防止触发主模型套娃循环）。"
     head = cmd.split(None, 1)[0].lower()
-    if head in BLOCKED_COMMANDS:
+    head_base = head.split("@", 1)[0]
+    if head in BLOCKED_COMMANDS or head_base in BLOCKED_COMMANDS:
         return f"安全限制：禁止通过 astrbot_run_command 反调 {head}。"
+    if ALLOWED_COMMANDS and head not in ALLOWED_COMMANDS and head_base not in ALLOWED_COMMANDS:
+        return (
+            f"安全限制：{head} 不在指令白名单内。"
+            f"当前只允许：{', '.join(sorted(ALLOWED_COMMANDS))}（用 ASTRBOT_ALLOWED_COMMANDS 配置）。"
+        )
 
     api_key = _read_openapi_key(api_key_file)
     if not api_key:
@@ -814,8 +918,8 @@ async def astrbot_send_im(
 
     三种投递模式（delivery_mode）：
       - "direct"（默认）：直接发给用户 QQ（原有行为），本地回调优先，回调挂了可降级 OpenAPI。
-      - "relay"：私下转述给宿主主代理，由主代理用自己口吻决定怎么告诉用户，**绝不降级 OpenAPI 直发**。
-      - "silent"：静默写入主代理对话上下文，不发 QQ、不唤醒宿主主代理，**绝不降级 OpenAPI 直发**。
+      - "relay"：私下转述给宿主主代理，由宿主主代理用自己口吻决定怎么告诉用户，**绝不降级 OpenAPI 直发**。
+      - "silent"：静默写入宿主主代理对话上下文，不发 QQ、不唤醒宿主主代理，**绝不降级 OpenAPI 直发**。
 
     优先通道（无需 OpenAPI Key）：
       - 本地回调 POST /v1/im/send（自动读取 %APPDATA%\OpenBot\astrbot_callback\url 与 token）
@@ -838,7 +942,7 @@ async def astrbot_send_im(
         api_key_file: 可选密钥文件路径（OpenBot Vault 的 ASTRBOT_API_KEY 路径），仅 direct 模式降级时需要
         delivery_mode: 投递模式，"direct" | "relay" | "silent"（默认 "direct"）
         sender_name: 可选，标注发送方伙伴名称（如 "AgentA"），用于 relay/silent 模式标识来源
-        relay_hint: 可选，给主代理的转述提示（如 "轻松口吻转告用户即可"），仅 relay 模式生效
+        relay_hint: 可选，给宿主主代理的转述提示（如 "轻松口吻转告用户即可"），仅 relay 模式生效
         urgent: 可选，紧急消息在夜间免打扰时段也照常转述（默认 False，会被降级为静默留档）
     """
     umo = (umo or "").strip()
@@ -914,7 +1018,7 @@ async def astrbot_send_im(
                 else:
                     return "私下转述已完成（宿主主代理已消化并按自己的口吻回复用户，已写入对话历史）。"
             else:  # silent
-                return f"已静默写入主代理对话上下文（用户未看到），同步状态：{'成功' if data.get('synced') else '失败'}"
+                return f"已静默写入宿主主代理对话上下文（用户未看到），同步状态：{'成功' if data.get('synced') else '失败'}"
         err = data.get("error") if isinstance(data, dict) else data
         return f"本地回调发送失败（HTTP {status}）：{err}"
     except (FileNotFoundError, RuntimeError, aiohttp.ClientError, OSError) as exc:
@@ -979,13 +1083,13 @@ async def astrbot_whisper(
     file_path: str = "",
     urgent: bool = False,
 ) -> str:
-    """给 AstrBot发私下消息，不直接贴给 QQ 用户。
+    """给 AstrBot（宿主主代理）发私下消息，不直接贴给 QQ 用户。
 
     专用于 OpenBot 伙伴与宿主主代理的私下协作/后台汇报，天然继承「绝不降级 OpenAPI 直发 QQ」的安全边界。
 
     模式（mode）：
       - "relay"（默认）：唤醒宿主主代理消化后用她自己的口吻决定怎么告诉用户。
-      - "silent"：仅悄悄写入主代理对话上下文，不打扰用户、不唤醒宿主主代理发言。
+      - "silent"：仅悄悄写入宿主主代理对话上下文，不打扰用户、不唤醒宿主主代理发言。
 
     严格校验：mode 必须是 "relay" 或 "silent"，拒绝 "direct" 或其他非法值。
     内部复用 astrbot_send_im(..., delivery_mode=mode, ...) 实现。
@@ -995,7 +1099,7 @@ async def astrbot_whisper(
         text: 要发送的文本内容（必填，非空）
         mode: 投递模式，"relay" | "silent"（默认 "relay"）
         sender_name: 可选，标注发送方伙伴名称（如 "AgentA"）
-        relay_hint: 可选，给主代理的转述提示（如 "轻松口吻转告用户即可"），仅 relay 模式生效
+        relay_hint: 可选，给宿主主代理的转述提示（如 "轻松口吻转告用户即可"），仅 relay 模式生效
         image_path: 可选，本地图片文件路径，支持多个用 ; 分隔
         file_path: 可选，作为 QQ 文件附件发送的本地文件路径，支持多个用 ; 分隔
         urgent: 可选，紧急消息在夜间免打扰时段也照常转述（默认 False）
@@ -1042,7 +1146,7 @@ async def astrbot_host_chat(
       - 仅走本机回调 POST /v1/host/chat，回调不可用时直接返回错误，绝不降级 OpenAPI。
 
     Args:
-        umo: 宿主目标会话 UMO（用于加载对应人格与对话上下文，如 'aiocqhttp:FriendMessage:100001'）
+        umo: 宿主目标会话 UMO（用于加载对应人格与对话上下文，如 'aiocqhttp:FriendMessage:123456'）
         message: 需要宿主回复的当前消息正文（必填）
         channel_name: 可选，所在 OpenBot 群聊/频道名称（如 '协作群'、'闲聊'）
         sender_name: 可选，当前发言者名称（如 '用户' 或伙伴名）
@@ -1100,7 +1204,7 @@ async def astrbot_report_progress(
 ) -> str:
     """向 AstrBot OpenBot Bridge 上报后台任务的进度心跳（v1.7.0）。
 
-    默认只更新任务状态（用户可在 /ask tasks、/ask last 看到，或让主代理用
+    默认只更新任务状态（用户可在 /ask tasks、/ask last 看到，或让宿主主代理用
     openbot_task_status 查询），不会往 QQ 刷屏；只有 notify=true 且插件允许时
     才会发一条精简进度提醒（受最小间隔节流与夜间免打扰控制）。
 
@@ -1184,7 +1288,7 @@ async def astrbot_reload_plugin(
     需要配置带 plugin 权限的 ASTRBOT_API_KEY（环境变量或 api_key_file）。
 
     Args:
-        plugin_name: 要重载的单个 AstrBot 插件名称/ID（如 'astrbot_plugin_demo'）
+        plugin_name: 要重载的单个 AstrBot 插件名称/ID（如 'astrbot_plugin_toolbox'）
         api_key_file: 可选密钥文件路径（如 OpenBot Vault 提供的 ASTRBOT_API_KEY 路径）
     """
     name = (plugin_name or "").strip()

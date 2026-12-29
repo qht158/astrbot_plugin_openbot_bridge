@@ -96,8 +96,12 @@ async def test_dashboard_overview_selection_settings_probe_and_cancel(
     async def fake_get_pending(agent_id: str) -> dict[str, Any]:
         return {"prompts": [], "approvals": [], "browserTakeovers": []}
 
+    async def fake_get_pending_checked(agent_id: str) -> tuple[bool, dict[str, Any]]:
+        return True, {"prompts": [], "approvals": [], "browserTakeovers": []}
+
     monkeypatch.setattr(plugin.client, "list_agents", fake_list_agents)
     monkeypatch.setattr(plugin.client, "get_pending", fake_get_pending)
+    monkeypatch.setattr(plugin.client, "get_pending_checked", fake_get_pending_checked)
 
     # 造一个最小 sqlite 供会话发现读取
     db = tmp_path / "data_v4.db"
@@ -161,6 +165,29 @@ async def test_dashboard_overview_selection_settings_probe_and_cancel(
     probe = await svc.probe_agent("ag-alpha")
     assert probe["reachable"] is True
     assert probe["pending_count"] == 0
+    assert probe["pending_summary"] == "空闲可用"
+
+    # 有待办时走真实摘要
+    async def fake_get_pending_checked_busy(agent_id: str) -> tuple[bool, dict[str, Any]]:
+        return True, {"prompts": [{"id": "p1", "text": "确认？"}], "approvals": [], "browserTakeovers": []}
+
+    monkeypatch.setattr(plugin.client, "get_pending_checked", fake_get_pending_checked_busy)
+    probe_busy = await svc.probe_agent("ag-alpha")
+    assert probe_busy["reachable"] is True
+    assert probe_busy["pending_count"] == 1
+    assert probe_busy["pending_summary"] != "空闲可用"
+
+    # 探测失败（404 / 连不上 / 非 dict）不得当成“空闲可用”
+    async def fake_get_pending_checked_down(agent_id: str) -> tuple[bool, dict[str, Any]]:
+        return False, {}
+
+    monkeypatch.setattr(plugin.client, "get_pending_checked", fake_get_pending_checked_down)
+    probe_down = await svc.probe_agent("ag-beta")
+    assert probe_down["reachable"] is False
+    assert probe_down["pending_count"] == 0
+    assert probe_down["pending_summary"] == "探测失败：连不上本机 OpenBot 或该助手不存在"
+
+    monkeypatch.setattr(plugin.client, "get_pending_checked", fake_get_pending_checked)
 
     # 取消任务
     rec = TaskRecord(
@@ -204,7 +231,7 @@ def test_web_api_routes_and_view_manifest() -> None:
 
     root = Path(__file__).resolve().parent.parent
     meta = yaml.safe_load((root / "metadata.yaml").read_text(encoding="utf-8"))
-    assert meta["version"] == "1.8.2"
+    assert meta["version"] == "1.8.3"
     assert isinstance(meta.get("views"), list) and len(meta["views"]) == 1
     assert meta["views"][0]["name"] == "dashboard"
     assert meta["views"][0]["target"] == "plugin_page"

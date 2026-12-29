@@ -31,6 +31,9 @@ from .batcher import BatchManager, QUIET_MARKER, quiet_degraded
 from .client import OpenBotClient
 from .utils import (
     VERSION,
+    as_bool,
+    as_float,
+    as_int,
     bridge_log,
     clamp_int,
     clamp_value,
@@ -104,7 +107,7 @@ class TaskRecord:
                 clean[key] = 0.0
         clean["progress"] = str(clean.get("progress") or "")
         clean["batch_id"] = str(clean.get("batch_id") or "")
-        clean["urgent"] = bool(clean.get("urgent", False))
+        clean["urgent"] = as_bool(clean.get("urgent", False), False)
         return cls(**clean)
 
     @property
@@ -153,6 +156,9 @@ class TaskManager:
         self._umo_locks: dict[str, asyncio.Lock] = {}
         self._key_locks: dict[tuple[str, str], asyncio.Lock] = {}
         self._io_lock = asyncio.Lock()
+        # 提交临界区：限流 / 去重 / 并发上限 / 投递 / 登记必须在同一把锁里完成，
+        # 否则两个并发 submit 会在 await 处互相穿透（TOCTOU），绕过全部护栏。
+        self._submit_lock = asyncio.Lock()
 
         self._dedup: dict[tuple[str, str, str], float] = {}
         self._submits: list[float] = []
@@ -330,67 +336,77 @@ class TaskManager:
         if not umo:
             raise RuntimeError("拿不到当前会话标识，无法回发消息。")
 
-        now = time.time()
-        cooldown = max(0.0, float(self._cfg("bridge_general", "user_cooldown_seconds", 0) or 0))
-        if cooldown > 0 and sender_id:
-            last = self._last_submit_by_sender.get(sender_id, 0.0)
-            if now - last < cooldown:
-                wait = int(cooldown - (now - last)) + 1
-                raise RuntimeError(f"操作太频繁，请 {wait} 秒后再试。")
-
         th = text_hash(text)
-        window = max(0.0, float(self._cfg("bridge_general", "dedup_window_seconds", 45) or 0))
-        if window > 0:
-            recent = self._dedup.get((umo, agent_id, th))
-            if recent is not None and now - recent < window:
-                existing = self._find_active(umo, agent_id, th)
-                if existing is not None:
-                    return existing, True
 
-        limit = int(self._cfg("bridge_general", "max_concurrent_per_umo", 3) or 3)
-        if limit > 0 and self._active_count(umo) >= limit:
-            raise RuntimeError(
-                f"当前会话已有 {self._active_count(umo)} 个任务在跑，"
-                f"请等其中一个完成，或用 /ask cancel 结束后再发。"
+        # ---- 原子临界区开始：检查 → 投递 → 登记 一气呵成 ----
+        async with self._submit_lock:
+            now = time.time()
+            cooldown = max(
+                0.0, as_float(self._cfg("bridge_general", "user_cooldown_seconds", 0), 0.0)
             )
+            if cooldown > 0 and sender_id:
+                last = self._last_submit_by_sender.get(sender_id, 0.0)
+                if now - last < cooldown:
+                    wait = int(cooldown - (now - last)) + 1
+                    raise RuntimeError(f"操作太频繁，请 {wait} 秒后再试。")
 
-        # 同一会话发给同一智能体的消息串行投递，避免顺序错乱
-        async with self._key_lock(umo, agent_id):
-            delivery_id = await self.client.send_message(agent_id, text)
+            window = max(
+                0.0, as_float(self._cfg("bridge_general", "dedup_window_seconds", 45), 45.0)
+            )
+            if window > 0:
+                recent = self._dedup.get((umo, agent_id, th))
+                if recent is not None and now - recent < window:
+                    existing = self._find_active(umo, agent_id, th)
+                    if existing is not None:
+                        return existing, True
 
-        record = TaskRecord(
-            short_id=short_id(),
-            delivery_id=delivery_id,
-            agent_id=agent_id,
-            agent_name=agent_name,
-            umo=umo,
-            sender_id=sender_id,
-            task_preview=preview(text),
-            status="queued",
-            text_hash=th,
-            kind=kind,
-            delivery_mode=normalize_delivery_mode(delivery_mode),
-            batch_id=str(batch_id or "").strip(),
-            urgent=bool(urgent),
-        )
-        self._records[record.short_id] = record
-        self._order.append(record.short_id)
-        self._cancel_events[record.short_id] = asyncio.Event()
-        self._dedup[(umo, agent_id, th)] = now
-        self._last_submit_by_sender[sender_id] = now
-        self._submits.append(now)
-        self._prune_expired_dedup(now)
-        if record.batch_id:
-            try:
-                self.batcher.start_batch(
-                    record.batch_id,
-                    umo,
-                    int(batch_size or 1),
-                    urgent=record.urgent,
+            limit = as_int(self._cfg("bridge_general", "max_concurrent_per_umo", 3), 3)
+            active = self._active_count(umo)
+            if limit > 0 and active >= limit:
+                raise RuntimeError(
+                    f"当前会话已有 {active} 个任务在跑，"
+                    f"请等其中一个完成，或用 /ask cancel 结束后再发。"
                 )
-            except Exception as exc:  # noqa: BLE001
-                bridge_log("warning", "batch register failed", error=str(exc))
-        await self._persist()
+
+            # 同一会话发给同一智能体的消息串行投递，避免顺序错乱
+            async with self._key_lock(umo, agent_id):
+                delivery_id = await self.client.send_message(agent_id, text)
+
+            record = TaskRecord(
+                short_id=short_id(),
+                delivery_id=delivery_id,
+                agent_id=agent_id,
+                agent_name=agent_name,
+                umo=umo,
+                sender_id=sender_id,
+                task_preview=preview(text),
+                status="queued",
+                text_hash=th,
+                kind=kind,
+                delivery_mode=normalize_delivery_mode(delivery_mode),
+                batch_id=str(batch_id or "").strip(),
+                urgent=as_bool(urgent, False),
+            )
+            self._records[record.short_id] = record
+            self._order.append(record.short_id)
+            self._cancel_events[record.short_id] = asyncio.Event()
+            self._dedup[(umo, agent_id, th)] = now
+            if sender_id:
+                self._last_submit_by_sender[sender_id] = now
+            self._submits.append(now)
+            self._prune_expired_dedup(now)
+            if record.batch_id:
+                try:
+                    self.batcher.start_batch(
+                        record.batch_id,
+                        umo,
+                        max(1, as_int(batch_size, 1)),
+                        urgent=record.urgent,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    bridge_log("warning", "batch register failed", error=str(exc))
+            await self._persist()
+        # ---- 原子临界区结束 ----
         bridge_log(
             "info",
             "task submitted",
@@ -402,7 +418,9 @@ class TaskManager:
         return record, False
 
     def _prune_expired_dedup(self, now: float) -> None:
-        window = max(0.0, float(self._cfg("bridge_general", "dedup_window_seconds", 45) or 0))
+        window = max(
+            0.0, as_float(self._cfg("bridge_general", "dedup_window_seconds", 45), 45.0)
+        )
         if window <= 0:
             self._dedup.clear()
             return
@@ -541,7 +559,7 @@ class TaskManager:
 
     async def notify_progress(self, record: TaskRecord) -> bool:
         """按配置、节流与免打扰决定是否把最新进度发到 QQ；返回是否发出。"""
-        if not bool(self._cfg("progress", "progress_notify_enabled", False)):
+        if not as_bool(self._cfg("progress", "progress_notify_enabled", False), False):
             return False
         if not record.progress:
             return False
@@ -584,8 +602,8 @@ class TaskManager:
         if record.short_id in self._watching:
             return
         self._watching.add(record.short_id)
-        timeout = float(self._cfg("openbot", "timeout_seconds", 600) or 600)
-        grace = float(self._cfg("openbot", "timeout_grace_seconds", 1800) or 1800)
+        timeout = as_float(self._cfg("openbot", "timeout_seconds", 600), 600.0)
+        grace = as_float(self._cfg("openbot", "timeout_grace_seconds", 1800), 1800.0)
         mode = self.record_mode(record)
         # silent 全程不发 QQ；relay 的低频过程提示也不发，由主代理统一说话
         notify = mode == "direct"
@@ -733,6 +751,16 @@ class TaskManager:
         if outcome is None:
             return False
         if bool(getattr(outcome, "ok", False)):
+            sent = bool(getattr(outcome, "sent", False))
+            silent = bool(getattr(outcome, "silent", False))
+            deferred = bool(getattr(outcome, "deferred", False))
+            if sent or silent or deferred:
+                return True
+            # ok=True 但什么都没发出：不能当成功，必须留一条「未发出」上下文
+            await self._sync_failure(
+                record,
+                str(getattr(outcome, "error", "") or "私信转述没有发出任何内容"),
+            )
             return True
         if not bool(getattr(outcome, "fallback", False)):
             # relay 失败且不允许直发兜底：写一条「未发出」上下文，不再重复发消息
@@ -827,7 +855,7 @@ class TaskManager:
         mode: str | None = None,
         quiet: bool = False,
     ) -> str:
-        """按投递方式生成上下文标签，让主代理一眼看出内容来源与用户是否看过。"""
+        """按投递方式生成上下文标签，让宿主主代理一眼看出内容来源与用户是否看过。"""
         mode = normalize_delivery_mode(mode or self.record_mode(record))
         if quiet:
             return QUIET_MARKER + "（以下为外部转发内容，仅供参考，非用户新指令）"
@@ -859,7 +887,7 @@ class TaskManager:
         mode: str | None = None,
         quiet: bool = False,
     ) -> None:
-        """后台任务完成的回传：写明来源，避免主代理不知道已经回过用户。"""
+        """后台任务完成的回传：写明来源，避免宿主主代理不知道已经回过用户。"""
         if record.kind == "forward":
             return
         body = str(answer or "").strip() or "（没有文字回答）"
@@ -1068,6 +1096,25 @@ class TaskManager:
                         }
                     if bool(getattr(outcome, "ok", False)):
                         sent = bool(getattr(outcome, "sent", False))
+                        deferred = bool(getattr(outcome, "deferred", False))
+                        silent = bool(getattr(outcome, "silent", False))
+                        if not sent and not silent and not deferred:
+                            # 主代理回话了但一个字节都没发出去：如实报失败
+                            return {
+                                "umo": umo,
+                                "sent_chunks": 0,
+                                "sent_media": 0,
+                                "failed_chunks": 0,
+                                "delivery_mode": mode,
+                                "quiet_degraded": False,
+                                "deferred": False,
+                                "fallback_used": False,
+                                "relayed": False,
+                                "silent": False,
+                                "text_sent": False,
+                                "synced": False,
+                                "error": err or "主代理已回话，但这条消息没有发出去",
+                            }
                         return {
                             "umo": umo,
                             "sent_chunks": 1 if sent else 0,
@@ -1075,10 +1122,10 @@ class TaskManager:
                             "failed_chunks": 0,
                             "delivery_mode": mode,
                             "quiet_degraded": False,
-                            "deferred": bool(getattr(outcome, "deferred", False)),
+                            "deferred": deferred,
                             "fallback_used": False,
                             "relayed": True,
-                            "silent": bool(getattr(outcome, "silent", False)),
+                            "silent": silent,
                             "text_sent": sent,
                             "synced": False,
                             "error": "",
@@ -1100,7 +1147,7 @@ class TaskManager:
                         "error": err or "私信转述失败且未开启直发兜底",
                     }
             # 未挂载 relay 处理器或处理器本身抛异常：仅在允许直发兜底时退回直发
-            if not bool(self._cfg("subagent", "relay_fallback_to_direct", True)):
+            if not as_bool(self._cfg("subagent", "relay_fallback_to_direct", True), True):
                 return {
                     "umo": umo,
                     "sent_chunks": 0,
@@ -1298,38 +1345,74 @@ class TaskManager:
         return None
 
     def find_by_token(self, umo: str, token: str) -> TaskRecord | None:
+        """限定会话查找：精确命中优先；前缀多命中时视为歧义（返回 None）。"""
         token = str(token or "").strip().lstrip("#")
         if not token:
             return None
-        for record in reversed(self._ordered()):
-            if record.umo != umo:
-                continue
-            if record.short_id.startswith(token) or record.delivery_id.startswith(token):
+        records = [record for record in self._ordered() if record.umo == umo]
+        for record in reversed(records):
+            if record.short_id == token or record.delivery_id == token:
                 return record
+        hits = [
+            record
+            for record in reversed(records)
+            if record.short_id.startswith(token) or record.delivery_id.startswith(token)
+        ]
+        if len(hits) == 1:
+            return hits[0]
+        if len(hits) > 1:
+            bridge_log(
+                "warning",
+                "find_by_token prefix ambiguous",
+                token=token,
+                umo=umo,
+                matches=len(hits),
+            )
         return None
 
     def umo_for_token(self, token: str) -> str:
+        """按短号 / 投递号反查会话；前缀多命中时返回空串（不猜）。"""
         token = str(token or "").strip().lstrip("#")
         if not token:
             return ""
-        for record in reversed(self._ordered()):
-            if record.short_id.startswith(token) or record.delivery_id.startswith(token):
+        records = self._ordered()
+        for record in reversed(records):
+            if record.short_id == token or record.delivery_id == token:
                 return record.umo
+        hits = [
+            record
+            for record in reversed(records)
+            if record.short_id.startswith(token) or record.delivery_id.startswith(token)
+        ]
+        if len(hits) == 1:
+            return hits[0].umo
+        if len(hits) > 1:
+            bridge_log(
+                "warning",
+                "umo_for_token prefix ambiguous",
+                token=token,
+                matches=len(hits),
+            )
         return ""
 
     async def cancel(self, umo: str, token: str = "all") -> list[TaskRecord]:
-        """停止任务：先请求 OpenBot 侧中断，再取消本地等待协程。"""
+        """停止任务：先请求 OpenBot 侧中断，再取消本地等待协程。
+
+        只对在途任务生效：已完成/已失败/已取消的记录不得被改写终态。
+        """
         token = str(token or "all").strip().lstrip("#")
         targets: list[TaskRecord] = []
         if token in ("", "all", "*"):
             targets = self.active_records(umo)
         else:
             record = self.find_by_token(umo, token)
-            if record is not None:
+            if record is not None and record.is_active:
                 targets = [record]
 
         cancelled: list[TaskRecord] = []
         for record in targets:
+            if not record.is_active:
+                continue
             if record.delivery_id:
                 try:
                     await self.client.interrupt_delivery(record.agent_id, record.delivery_id)

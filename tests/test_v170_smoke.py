@@ -1,6 +1,6 @@
 """v1.7.0 阶段二自测：入站上下文、进度心跳、批次汇聚与夜间免打扰。
 
-阶段三的系统化全覆盖测试在独立测试文件中覆盖；这里只保证阶段二交付的代码真的能跑。
+阶段三的系统化全覆盖测试由AgentF + AgentM 负责；这里只保证阶段二交付的代码真的能跑。
 """
 
 from __future__ import annotations
@@ -445,7 +445,7 @@ async def test_inbound_reference_media_and_history(tmp_path: Path) -> None:
     assert "[GIF动图]" in ctx.full_text and str(gif) in ctx.full_text
     assert "- [文件] doc.pdf ->" in ctx.full_text
     assert "[近期对话摘要]" in ctx.full_text
-    assert "助手：已记住" in ctx.full_text
+    assert "宿主主代理：已记住" in ctx.full_text
     assert "看图" in ctx.full_text and "[图片]" in ctx.full_text
     assert "内心戏" not in ctx.full_text
     assert "别带上我" not in ctx.full_text
@@ -487,7 +487,7 @@ async def test_inbound_reference_redacts_secrets() -> None:
         [
             Reply(
                 message_str="请检查 Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.secret 和 api_key=sk-99999",
-                sender_nickname="测试用户A",
+                sender_nickname="小橘嘰",
             )
         ]
     )

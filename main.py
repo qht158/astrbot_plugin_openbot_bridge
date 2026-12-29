@@ -82,6 +82,9 @@ from .bridge.utils import (
     PLUGIN_NAME,
     VALID_DELIVERY_MODES,
     VERSION,
+    as_bool,
+    as_float,
+    as_int,
     _default_automation_dir,
     _default_callback_dir,
     bridge_log,
@@ -102,7 +105,7 @@ from .bridge.utils import (
 
 USAGE_TEXT = (
     "用法：/ask <问题>\n"
-    "/ask @AgentB <问题>        指定智能体\n"
+    "/ask @Kimi <问题>        指定智能体\n"
     "/ask all <问题>          问所有已开启 Local scripts 的智能体（仅管理员，默认最多 3 个）\n"
     "/ask tasks               查看本会话任务列表\n"
     "/ask last                查看最近一次任务与回答摘要\n"
@@ -176,7 +179,7 @@ class OpenBotBridgePlugin(Star):
         self._event_map: dict[str, tuple[Any, float]] = {}
 
         self.client = OpenBotClient(self._automation_dir, self._cfg)
-        # relay：私信唤醒宿主主代理，由她用自己的口吻转述后台结果
+        # relay：私信唤醒宿主主代理（宿主主代理），由她用自己的口吻转述后台结果
         self.relay = RelayDispatcher(self, self._cfg)
         self.tasks = TaskManager(
             self.client,
@@ -197,14 +200,14 @@ class OpenBotBridgePlugin(Star):
 
         try:
             asyncio.get_running_loop()
-            if self._cfg("callback", "enable_tool_callback", True):
+            if as_bool(self._cfg("callback", "enable_tool_callback", True), True):
                 self.tasks.spawn(self.callback.ensure(), label="callback-start")
         except RuntimeError:
             # 事件循环还没起来时，交给 initialize()
             pass
 
     async def initialize(self) -> None:
-        if self._cfg("callback", "enable_tool_callback", True):
+        if as_bool(self._cfg("callback", "enable_tool_callback", True), True):
             await self.callback.ensure()
         restored = await self.tasks.restore()
         if restored:
@@ -247,7 +250,7 @@ class OpenBotBridgePlugin(Star):
     # ------------------------------------------------------------------
     def _is_authorized(self, event: AstrMessageEvent) -> bool:
         """统一鉴权：管理员、发送者白名单、会话白名单三者任一命中即放行。"""
-        only_admin = bool(self._cfg("bridge_general", "only_admin", True))
+        only_admin = as_bool(self._cfg("bridge_general", "only_admin", True), True)
         sender_ids = [
             str(x).strip()
             for x in (self._cfg("bridge_general", "allowed_sender_ids", []) or [])
@@ -337,7 +340,9 @@ class OpenBotBridgePlugin(Star):
         force: bool = False,
     ) -> bool:
         """把已发给用户（或静默私聊）的内容写入当前对话（role=user），失败绝不影响 IM 发送。"""
-        if not force and not self._cfg("bridge_general", "sync_push_to_context", True):
+        if not force and not as_bool(
+            self._cfg("bridge_general", "sync_push_to_context", True), True
+        ):
             return False
         umo = str(umo or "").strip()
         text = str(content or "").strip()
@@ -638,7 +643,7 @@ class OpenBotBridgePlugin(Star):
 
     def event_for(self, umo: str = "", sender_id: str = "") -> Any:
         """按会话优先取真实事件；拿不到就给最小权限的合成事件。"""
-        ttl = float(self._cfg("callback", "event_ttl_seconds", 600) or 600)
+        ttl = as_float(self._cfg("callback", "event_ttl_seconds", 600), 600.0)
         now = time.time()
         for key, (_, stamp) in list(self._event_map.items()):
             if now - stamp > ttl:
@@ -914,9 +919,54 @@ class OpenBotBridgePlugin(Star):
         return "unknown"
 
     @staticmethod
-    def _is_self_mcp_config(cfg: dict[str, Any]) -> bool:
-        blob = json.dumps(cfg, ensure_ascii=False).lower()
-        return "astrbot_mcp_server" in blob
+    def _is_self_mcp_config(cfg: Any) -> bool:
+        """结构化判定：这份 MCP 配置是不是在指回本桥接服务端（防循环）。
+
+        不再对整个 JSON 做子串匹配（注释/描述里出现名字就会误伤，改个文件名又能绕过），
+        只看真正决定“跑什么 / 连什么”的字段，并对要执行的 .py 脚本读内容确认。
+        """
+        if not isinstance(cfg, dict):
+            return False
+
+        name_markers = ("astrbot_mcp_server", "astrbot-mcp-server", "astrbot mcp server")
+        content_markers = ("astrbot_call_mcp_tool", "astrbot_manage_mcp_server")
+
+        candidates: list[str] = []
+        for key in ("command", "url", "endpoint", "base_url", "path", "script"):
+            value = cfg.get(key)
+            if isinstance(value, str):
+                candidates.append(value)
+        for key in ("args", "argv", "command_args"):
+            value = cfg.get(key)
+            if isinstance(value, (list, tuple)):
+                candidates.extend(str(item) for item in value if isinstance(item, (str, int, float)))
+            elif isinstance(value, str):
+                candidates.append(value)
+        env = cfg.get("env")
+        if isinstance(env, dict):
+            candidates.extend(str(item) for item in env.values() if isinstance(item, str))
+
+        for text in candidates:
+            low = text.lower().replace("\\", "/")
+            if any(marker in low for marker in name_markers):
+                return True
+
+        # 改名伪装：把真正要执行的 .py 脚本读开头内容，看是不是本桥接服务端
+        for text in candidates:
+            raw = text.strip().strip('"').strip("'")
+            if not raw.lower().endswith(".py"):
+                continue
+            try:
+                target = Path(raw)
+                if not target.is_file():
+                    continue
+                with target.open("r", encoding="utf-8", errors="ignore") as handle:
+                    head = handle.read(200_000)
+            except OSError:
+                continue
+            if any(marker in head for marker in content_markers):
+                return True
+        return False
 
     def _build_mcp_servers_summary(self) -> list[dict[str, Any]]:
         manager = self._get_tool_manager()
@@ -959,7 +1009,7 @@ class OpenBotBridgePlugin(Star):
                 {
                     "name": server_name,
                     "active": (
-                        bool(server_cfg.get("active", True))
+                        as_bool(server_cfg.get("active", True), True)
                         if isinstance(server_cfg, dict)
                         else (runtime is not None)
                     ),
@@ -1109,11 +1159,11 @@ class OpenBotBridgePlugin(Star):
         执行终端命令、浏览器自动化或协作开发），但不确定有哪些可用子代理时，先调用本工具。
         """
         self._record_event(event)
-        if not self._cfg("subagent", "enable_subagent_tools", True):
+        if not as_bool(self._cfg("subagent", "enable_subagent_tools", True), True):
             return "OpenBot 子代理工具已在插件配置中关闭。"
         if not self._is_authorized(event):
             return "当前用户没有调用本机 OpenBot 子代理的权限。"
-        if self._cfg("callback", "enable_tool_callback", True) and not self.callback.running:
+        if as_bool(self._cfg("callback", "enable_tool_callback", True), True) and not self.callback.running:
             await self._ensure_callback_server()
         try:
             agents = await self._list_agents()
@@ -1184,10 +1234,10 @@ class OpenBotBridgePlugin(Star):
 
         Args:
             task(string): 完整独立的任务说明，写清楚目标、必要上下文和期望输出（子代理看不到你当前聊天记录）
-            agent(string): 可选，指定子代理名字（如 AgentA / AgentB / AgentC）；留空用配置里的默认主代理
+            agent(string): 可选，指定子代理名字（如 AgentA / AgentB / Kimi / AgentC）；留空用配置里的默认主代理
             delivery_mode(string): 可选，仅当任务转入后台发送结果时生效；relay=由你用自己的口吻转述（默认）、direct=直接发原文、silent=只写对话不出声
         """
-        if not self._cfg("subagent", "enable_subagent_tools", True):
+        if not as_bool(self._cfg("subagent", "enable_subagent_tools", True), True):
             return "OpenBot 子代理工具已在插件配置中关闭。"
         if not self._is_authorized(event):
             return "当前用户没有调用本机 OpenBot 子代理的权限。"
@@ -1199,7 +1249,7 @@ class OpenBotBridgePlugin(Star):
         if not task_text:
             return "任务描述不能为空，请写清要让 OpenBot 子代理做什么。"
 
-        if self._cfg("callback", "enable_tool_callback", True) and not self.callback.running:
+        if as_bool(self._cfg("callback", "enable_tool_callback", True), True) and not self.callback.running:
             await self._ensure_callback_server()
         try:
             agents = await self._list_agents()
@@ -1239,8 +1289,8 @@ class OpenBotBridgePlugin(Star):
                 "结果出来后会自动发回，无需重复派发。"
             )
 
-        total_timeout = float(self._cfg("openbot", "timeout_seconds", 600) or 600)
-        sync_timeout = float(self._cfg("subagent", "sync_timeout_seconds", 90) or 90)
+        total_timeout = as_float(self._cfg("openbot", "timeout_seconds", 600), 600.0)
+        sync_timeout = as_float(self._cfg("subagent", "sync_timeout_seconds", 90), 90.0)
         hard_cap = clamp_sync_hard_cap(
             self._cfg("subagent", "sync_hard_cap_seconds", 100), 100.0
         )
@@ -1288,13 +1338,13 @@ class OpenBotBridgePlugin(Star):
 
         Args:
             task(string): 完整独立的任务说明，写清楚目标、必要上下文和期望输出
-            agent(string): 可选，指定子代理名字（如 AgentA / AgentB / AgentC），传 all 表示同时派给全部可用子代理；留空用默认主代理
+            agent(string): 可选，指定子代理名字（如 AgentA / AgentB / Kimi / AgentC），传 all 表示同时派给全部可用子代理；留空用默认主代理
             delivery_mode(string): 可选，结果怎么回到用户眼前；relay=由你用自己的口吻转述（默认）、direct=直接发原文、silent=只写对话不出声
             batch_id(string): 可选，同一批任务的共享批次号；留空且同时派给多个助手时自动生成（relay 模式下会合并成一份汇总转述）
             batch_size(int): 可选，这批一共几个任务；留 1 表示按实际派发数算
             urgent(bool): 可选，紧急任务在夜间免打扰时段也照常提醒用户
         """
-        if not self._cfg("subagent", "enable_subagent_tools", True):
+        if not as_bool(self._cfg("subagent", "enable_subagent_tools", True), True):
             return "OpenBot 子代理工具已在插件配置中关闭。"
         if not self._is_authorized(event):
             return "当前用户没有调用本机 OpenBot 子代理的权限。"
@@ -1306,7 +1356,7 @@ class OpenBotBridgePlugin(Star):
         if not task_text:
             return "任务描述不能为空，请写清要让 OpenBot 子代理做什么。"
 
-        if self._cfg("callback", "enable_tool_callback", True) and not self.callback.running:
+        if as_bool(self._cfg("callback", "enable_tool_callback", True), True) and not self.callback.running:
             await self._ensure_callback_server()
         try:
             agents = await self._list_agents()
@@ -1320,7 +1370,7 @@ class OpenBotBridgePlugin(Star):
             return err
         truncated = 0
         if (agent or "").strip().lower() == "all":
-            limit = int(self._cfg("bridge_general", "max_all_targets", 3) or 3)
+            limit = as_int(self._cfg("bridge_general", "max_all_targets", 3), 3)
             if limit > 0 and len(targets) > limit:
                 truncated = len(targets) - limit
                 targets = targets[:limit]
@@ -1332,7 +1382,7 @@ class OpenBotBridgePlugin(Star):
         payload_text = await self._inbound_payload(event, task_text)
         effective_batch_id = str(batch_id or "").strip()
         try:
-            effective_size = max(1, int(batch_size or 1))
+            effective_size = max(1, as_int(batch_size, 1))
         except (TypeError, ValueError):
             effective_size = 1
         if not effective_batch_id and mode == "relay" and len(targets) > 1:
@@ -1352,7 +1402,7 @@ class OpenBotBridgePlugin(Star):
                     delivery_mode=mode,
                     batch_id=effective_batch_id,
                     batch_size=effective_size,
-                    urgent=bool(urgent),
+                    urgent=as_bool(urgent, False),
                 )
             except Exception as exc:  # noqa: BLE001
                 errors.append(f"【{target.get('name')}】投递失败：{exc}")
@@ -1415,7 +1465,7 @@ class OpenBotBridgePlugin(Star):
             task_token(string): 可选，任务短号（如 a1b2）或投递号前缀；留空查本会话最近任务
         """
         self._record_event(event)
-        if not self._cfg("subagent", "enable_subagent_tools", True):
+        if not as_bool(self._cfg("subagent", "enable_subagent_tools", True), True):
             return "OpenBot 子代理工具已在插件配置中关闭。"
         if not self._is_authorized(event):
             return "当前用户没有查询本机 OpenBot 任务的权限。"
@@ -1477,7 +1527,13 @@ class OpenBotBridgePlugin(Star):
         if head in ("cancel", "stop", "停止"):
             cancelled = await self.tasks.cancel(umo, rest or "all")
             if not cancelled:
-                await event.send(event.plain_result("没有找到可停止的任务。"))
+                await event.send(
+                    event.plain_result(
+                        "没有找到可停止的任务。"
+                        if not rest
+                        else f"没有可停止的任务 #{rest.lstrip('#')}（可能已结束，或短号对应多条任务）。"
+                    )
+                )
             else:
                 lines = [f"已停止 {len(cancelled)} 个任务："]
                 lines.extend(self._record_line(record) for record in cancelled)
@@ -1507,7 +1563,7 @@ class OpenBotBridgePlugin(Star):
             await event.send(event.plain_result("问题内容和附件都是空的，没法转发。"))
             return
 
-        if self._cfg("callback", "enable_tool_callback", True) and not self.callback.running:
+        if as_bool(self._cfg("callback", "enable_tool_callback", True), True) and not self.callback.running:
             await self._ensure_callback_server()
         try:
             agents = await self._list_agents()
@@ -1536,7 +1592,7 @@ class OpenBotBridgePlugin(Star):
                     event.plain_result("只有管理员可以用 /ask all 群发任务。")
                 )
                 return
-            limit = int(self._cfg("bridge_general", "max_all_targets", 3) or 3)
+            limit = as_int(self._cfg("bridge_general", "max_all_targets", 3), 3)
             targets = list(agents)
             if limit > 0 and len(targets) > limit:
                 truncated = len(targets) - limit
@@ -1583,7 +1639,7 @@ class OpenBotBridgePlugin(Star):
     @filter.event_message_type(filter.EventMessageType.ALL, priority=-100)
     async def on_any_message(self, event: AstrMessageEvent):
         """可选：把指定会话的所有消息都转给 OpenBot，不再由 AstrBot 自己的模型回答。"""
-        if not self._cfg("bridge_general", "forward_all", False):
+        if not as_bool(self._cfg("bridge_general", "forward_all", False), False):
             return
         umos = self._cfg("bridge_general", "forward_umos", []) or []
         if not umos or event.unified_msg_origin not in umos:
@@ -1591,7 +1647,7 @@ class OpenBotBridgePlugin(Star):
         if not self._is_authorized(event):
             return
         if (
-            bool(self._cfg("bridge_general", "forward_group_require_at", True))
+            as_bool(self._cfg("bridge_general", "forward_group_require_at", True), True)
             and not self._is_addressed(event)
         ):
             return
@@ -1696,21 +1752,21 @@ class OpenBotBridgePlugin(Star):
             f"· 近 1 小时投递：{self.tasks.hour_deliveries()} 次",
             f"· 回调服务：{'运行中 ' + self.callback.url if self.callback.running else '未启动'}",
             f"· 管理类回调：{'允许' if self.callback.management_allowed() else '已禁止'}",
-            f"· 上下文同步：{'开启' if self._cfg('bridge_general', 'sync_push_to_context', True) else '关闭'}"
+            f"· 上下文同步：{'开启' if as_bool(self._cfg('bridge_general', 'sync_push_to_context', True), True) else '关闭'}"
             f"（上限 {clamp_sync_context_chars(self._cfg('bridge_general', 'sync_context_max_chars', 2000))} 字）",
             f"· 入站上下文：引用{'开' if self.inbound.reference_enabled() else '关'}"
             f" / 媒体{'开' if self.inbound.media_enabled() else '关'}"
             f" / 历史{'开' if self.inbound.history_enabled() else '关'}"
-            f"（最近 {self._cfg('inbound', 'max_history_messages', 5)} 条 / "
-            f"{self._cfg('inbound', 'max_history_chars', 800)} 字）",
-            f"· 进度心跳：{'开启' if self._cfg('progress', 'enable_progress', True) else '关闭'}"
-            f"（QQ 提醒{'开' if self._cfg('progress', 'progress_notify_enabled', False) else '关'}"
-            f"，最小间隔 {int(self._cfg('progress', 'progress_notify_min_interval', 60) or 60)} 秒）",
+            f"（最近 {as_int(self._cfg('inbound', 'max_history_messages', 5), 5)} 条 / "
+            f"{as_int(self._cfg('inbound', 'max_history_chars', 800), 800)} 字）",
+            f"· 进度心跳：{'开启' if as_bool(self._cfg('progress', 'enable_progress', True), True) else '关闭'}"
+            f"（QQ 提醒{'开' if as_bool(self._cfg('progress', 'progress_notify_enabled', False), False) else '关'}"
+            f"，最小间隔 {as_int(self._cfg('progress', 'progress_notify_min_interval', 60), 60)} 秒）",
             f"· 批次汇聚：窗口 {int(self.batcher.window_seconds())} 秒；免打扰："
             + (
                 f"开启 {self._cfg('batcher', 'quiet_hours_range', '23:30-08:00')}"
                 f"（当前{'命中' if quiet_degraded(self._cfg) else '未命中'}）"
-                if self._cfg("batcher", "quiet_hours_enabled", False)
+                if as_bool(self._cfg("batcher", "quiet_hours_enabled", False), False)
                 else "关闭"
             ),
             f"· 回传方式：异步默认 {default_delivery_mode(self._cfg)}"
@@ -1736,7 +1792,7 @@ class OpenBotBridgePlugin(Star):
         return "\n".join(lines)
 
     async def _status_text(self) -> str:
-        if self._cfg("callback", "enable_tool_callback", True) and not self.callback.running:
+        if as_bool(self._cfg("callback", "enable_tool_callback", True), True) and not self.callback.running:
             await self._ensure_callback_server()
         try:
             agents = await self._list_agents()
@@ -1764,7 +1820,7 @@ class OpenBotBridgePlugin(Star):
             lines.append("默认目标：" + default + ("" if found else "（未开启 Local scripts！）"))
         else:
             lines.append("默认目标：未设置（按 @名字 选择；只有一个可用助手时自动选它）")
-        subagent_on = bool(self._cfg("subagent", "enable_subagent_tools", True))
+        subagent_on = as_bool(self._cfg("subagent", "enable_subagent_tools", True), True)
         lines.append("子代理工具：" + ("已开启" if subagent_on else "已关闭"))
         if self.callback.running:
             all_tools = self._get_exposed_tools("all")
@@ -1784,9 +1840,13 @@ class OpenBotBridgePlugin(Star):
         else:
             lines.append(
                 "反向工具回调："
-                + ("未启动" if self._cfg("callback", "enable_tool_callback", True) else "已关闭")
+                + (
+                    "未启动"
+                    if as_bool(self._cfg("callback", "enable_tool_callback", True), True)
+                    else "已关闭"
+                )
             )
-        only_admin = bool(self._cfg("bridge_general", "only_admin", True))
+        only_admin = as_bool(self._cfg("bridge_general", "only_admin", True), True)
         lines.append("权限：" + ("仅管理员" if only_admin else "非管理员也可用"))
         lines.append(f"在途任务：{len(self.tasks.active_records())} 个 · 近 1 小时投递 {self.tasks.hour_deliveries()} 次")
         return "\n".join(lines)

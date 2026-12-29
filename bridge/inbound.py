@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-from .utils import bridge_log
+from .utils import as_bool, as_int, bridge_log
 
 # 宿主默认下载超时 1800 秒，插件层必须自己包超时
 MEDIA_TIMEOUT_SECONDS = 15.0
@@ -36,6 +36,7 @@ INJECTED_PREFIXES = (
     "[OpenBot 后台回传",
     "[OpenBot 主动推送",
     "[OpenBot 静默私聊",
+    "[OpenBot 私信回传",
     "[免打扰时段已静默留档",
     "[OpenBot 批次汇总",
 )
@@ -46,11 +47,28 @@ _MEDIA_KINDS = ("image", "record", "video", "file")
 _MEDIA_LABELS = {"image": "图片", "record": "语音", "video": "视频", "file": "文件"}
 
 # 文本里的敏感赋值（token=xxx / "api_key": "xxx" / Authorization: Bearer xxx / Bearer xxx）一律打码
+# 键名两侧不能用 \b：_ 属于单词字符，access_token / refresh_token / client_secret / bot_token
+# 这类下划线键名会全部漏掉；JSON 的引号键（"token": "abc"）也必须能命中。
+_SENSITIVE_KEY_CORE = (
+    r"(?:token|secret|password|passwd|api[_-]?key|apikey|authorization|cookie|"
+    r"credential|session[_-]?id|access[_-]?key|private[_-]?key)"
+)
 _SENSITIVE_ASSIGN_RE = re.compile(
-    r"(?i)(\b(?:token|api[_-]?key|secret|password|passwd|authorization|cookie|session[_-]?id)\b"
-    r"\s*[:=]\s*(?:(?:Bearer|Basic)\s+)?)(\"[^\"]*\"|'[^']*'|[^\s,;，；)）]+)"
+    r"(?i)((?<![A-Za-z0-9])[A-Za-z0-9_.\-]*"
+    + _SENSITIVE_KEY_CORE
+    + r"[A-Za-z0-9_.\-]*[\"']?\s*[:=：]\s*(?:(?:Bearer|Basic)\s+)?)"
+    r"(\"[^\"]*\"|'[^']*'|[^\s,;，；)）]+)"
 )
 _BEARER_RE = re.compile(r"(?i)(\b(?:Bearer|Basic)\s+)[A-Za-z0-9._\-+/=]{6,}")
+# 中文键名（令牌：xxx / 密钥是 xxx）；值必须不是中文，避免把「密钥是什么」这种普通问句打码
+_SENSITIVE_CN_ASSIGN_RE = re.compile(
+    r"((?:访问令牌|刷新令牌|令牌|密钥|口令|密码)\s*(?:[:=：]|是)\s*)"
+    r"([^\s,;，；)）\"'一-鿿]{3,})"
+)
+# 裸 JWT（没有 Bearer 前缀的三段式）
+_BARE_JWT_RE = re.compile(
+    r"\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}"
+)
 
 # 宿主或外部插件注入对话历史的系统提醒标签（如 <system_reminder>...</system_reminder>），摘要时剔除
 _SYSTEM_REMINDER_RE = re.compile(
@@ -80,7 +98,10 @@ def redact_sensitive(text: str) -> str:
     if not body:
         return ""
     body = _SENSITIVE_ASSIGN_RE.sub(lambda m: f"{m.group(1)}***", body)
-    return _BEARER_RE.sub(lambda m: f"{m.group(1)}***", body)
+    body = _SENSITIVE_CN_ASSIGN_RE.sub(lambda m: f"{m.group(1)}***", body)
+    body = _BEARER_RE.sub(lambda m: f"{m.group(1)}***", body)
+    body = _BARE_JWT_RE.sub("***", body)
+    return body
 
 
 def strip_system_tags(text: str) -> str:
@@ -159,7 +180,8 @@ class InboundBuilder:
     # 配置
     # ------------------------------------------------------------------
     def _switch(self, key: str) -> bool:
-        return bool(self._cfg("inbound", key, True))
+        # 不能用 bool()：配置里写 "false" / "0" 会被当成开启
+        return as_bool(self._cfg("inbound", key, True), True)
 
     def reference_enabled(self) -> bool:
         return self._switch("enable_reference")
@@ -178,10 +200,8 @@ class InboundBuilder:
         )
 
     def _int(self, key: str, default: int, minimum: int, maximum: int) -> int:
-        try:
-            value = int(self._cfg("inbound", key, default))
-        except (TypeError, ValueError):
-            value = default
+        # 合法的 0 不能被默认值吞掉，非法值才退回 default
+        value = as_int(self._cfg("inbound", key, default), default)
         return max(minimum, min(maximum, value))
 
     # ------------------------------------------------------------------
@@ -435,7 +455,7 @@ class InboundBuilder:
         if body.startswith(INJECTED_PREFIXES):
             return ""
         body = redact_sensitive(body)
-        who = "用户" if role == "user" else "助手"
+        who = "用户" if role == "user" else "宿主主代理"
         return f"{who}：{_truncate(body, item_limit)}"
 
     # ------------------------------------------------------------------

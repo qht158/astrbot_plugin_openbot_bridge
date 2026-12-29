@@ -198,7 +198,7 @@ def test_relay_prompt_and_no_reply_detection() -> None:
 
     assert is_blocked_relay_tool("openbot_delegate")
     assert is_blocked_relay_tool("transfer_to_agent")
-    assert is_blocked_relay_tool("helper_report")
+    assert is_blocked_relay_tool("maid_report")
     assert not is_blocked_relay_tool("send_message_to_user")
 
     assert parse_history(type("C", (), {"history": '[{"role":"user","content":"hi"}]'})()) == [
@@ -213,7 +213,7 @@ def test_strip_recursion_tools_removes_bridge_tools() -> None:
         def __init__(self, name: str) -> None:
             self.name = name
 
-    tools = [Tool("openbot_delegate"), Tool("web_search"), Tool("transfer_to_agentb")]
+    tools = [Tool("openbot_delegate"), Tool("web_search"), Tool("transfer_to_kimi")]
     tool_set = type("TS", (), {"tools": tools})()
     request = type("Req", (), {"func_tool": tool_set})()
     RelayDispatcher._strip_recursion_tools(request)
@@ -588,7 +588,7 @@ async def test_im_send_relay_no_fallback_never_leaks_and_returns_502_error() -> 
         FakeRequest(
             {
                 "umo": UMO,
-                "text": "私下给主代理的内部汇报",
+                "text": "私下给宿主主代理的秘密情报",
                 "delivery_mode": "relay",
                 "sender_name": "AgentA",
             }

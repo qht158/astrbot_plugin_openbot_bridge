@@ -14,7 +14,7 @@
 2. 复用会话锁。relay 这一轮会写对话历史，必须和宿主主代理串行，否则她会在这轮写历史
    时报 ConversationConflictError。拿锁用 asyncio.timeout + async with，保证一定释放。
 3. 不新建会话。当前 umo 没有对话就放弃（或退回直发），避免干扰伙伴插件的窗口初始化。
-4. 防递归。构建时把 openbot_* / transfer_to_* / helper_* 工具全部摘掉，避免主代理又被
+4. 防递归。构建时把 openbot_* / transfer_to_* / maid_* 工具全部摘掉，避免主代理又被
    桥接工具派活，形成互相唤醒。
 5. 所有 relay 指令只写进 req.prompt（当作「这一轮的输入」），绝不污染 system_prompt，
    这样不会改变宿主主代理的人设和全局行为。
@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Iterable
 
@@ -31,6 +32,7 @@ from astrbot.api import logger
 
 from .utils import (
     PLUGIN_NAME,
+    as_bool,
     bridge_log,
     clamp_relay_max_chars,
     clamp_relay_timeout,
@@ -47,7 +49,7 @@ RELAY_DEFER_MAX_SECONDS = 600.0
 RELAY_LOCK_PROBE_SECONDS = 0.05
 
 # 命中这些前缀的工具一律摘掉，防止 relay 唤醒又触发桥接递归
-RELAY_BLOCKED_TOOL_PREFIXES = ("openbot_", "transfer_to_", "helper_")
+RELAY_BLOCKED_TOOL_PREFIXES = ("openbot_", "transfer_to_", "maid_")
 
 # ----------------------------------------------------------------------
 # 宿主能力导入：老版本 AstrBot 缺少任一模块时，relay 自动降级为不可用
@@ -108,6 +110,10 @@ class RelayBusy(RuntimeError):
 
 class RelayUnavailable(RuntimeError):
     """宿主缺依赖，或当前会话不满足私信唤醒条件。"""
+
+
+class RelayTimeout(RuntimeError):
+    """主代理这一轮没有在总预算内回完（区别于「会话被占用」）。"""
 
 
 @dataclass
@@ -178,6 +184,13 @@ def is_no_reply(text: str) -> bool:
     if not body:
         return True
     return body.lower().startswith(NO_REPLY_TOKEN.lower())
+
+
+def _budget_left(deadline: float | None, fallback: float) -> float:
+    """总预算剩余秒数；没给 deadline 时退回单步预算。"""
+    if deadline is None:
+        return max(0.0, float(fallback))
+    return max(0.0, deadline - time.monotonic())
 
 
 # 宿主同步群聊模式启用 allow_tools 时，仅放行只读记忆/知识库搜索类工具
@@ -341,7 +354,9 @@ class RelayDispatcher:
         )
 
     def fallback_enabled(self) -> bool:
-        return bool(self._cfg("subagent", "relay_fallback_to_direct", True))
+        return as_bool(
+            self._cfg("subagent", "relay_fallback_to_direct", True), True
+        )
 
     def default_hint(self) -> str:
         return str(self._cfg("subagent", "relay_hint", "") or "").strip()
@@ -409,6 +424,10 @@ class RelayDispatcher:
             bridge_log("info", "relay deferred", umo=umo)
             return RelayOutcome(ok=True, deferred=True)
 
+        # 总预算：等锁 + 主代理这一轮共用一份，绝不超过 relay_timeout_seconds
+        deadline = time.monotonic() + self.timeout_seconds()
+        # 先占位再 await：防止两个并发请求都通过防重入检查
+        self._active.add(umo)
         try:
             return await self._run_locked(
                 umo,
@@ -416,11 +435,14 @@ class RelayDispatcher:
                 hint,
                 sender_name,
                 files,
-                self.timeout_seconds(),
+                deadline=deadline,
             )
         except RelayBusy as exc:
             return await self._fallback(deliver_direct, body, str(exc))
         except RelayUnavailable as exc:
+            return await self._fallback(deliver_direct, body, str(exc))
+        except RelayTimeout as exc:
+            bridge_log("warning", "relay turn timed out", umo=umo, error=str(exc))
             return await self._fallback(deliver_direct, body, str(exc))
         except asyncio.CancelledError:
             raise
@@ -434,6 +456,8 @@ class RelayDispatcher:
             return await self._fallback(
                 deliver_direct, body, f"{type(exc).__name__}: {exc}"
             )
+        finally:
+            self._active.discard(umo)
 
     # ---------------- 会话锁 ----------------
     async def _is_busy(self, umo: str) -> bool:
@@ -458,20 +482,37 @@ class RelayDispatcher:
         hint: str,
         sender_name: str,
         attachments: list[str],
-        wait_seconds: float,
+        *,
+        wait_seconds: float | None = None,
+        deadline: float | None = None,
     ) -> RelayOutcome:
-        """在会话锁内跑一轮 relay；拿锁超时抛 RelayBusy。"""
+        """在会话锁内跑一轮 relay。
+
+        拿锁超时抛 RelayBusy；主代理这一轮超时抛 RelayTimeout（两者不能再互相冒名）。
+        deadline 给出时，等锁与主代理这一轮共用同一份总预算。
+        """
+        if deadline is not None:
+            lock_budget = max(0.0, deadline - time.monotonic())
+        else:
+            lock_budget = max(0.0, float(wait_seconds or 0.0))
         if _session_locks is None:
-            return await self._relay_turn(umo, body, hint, sender_name, attachments)
+            return await self._relay_turn(
+                umo, body, hint, sender_name, attachments, deadline=deadline
+            )
+        turn_started = False
         try:
-            async with asyncio.timeout(wait_seconds) as timer:
+            async with asyncio.timeout(lock_budget) as timer:
                 async with _session_locks.acquire_lock(umo):
                     timer.reschedule(None)
+                    turn_started = True
                     return await self._relay_turn(
-                        umo, body, hint, sender_name, attachments
+                        umo, body, hint, sender_name, attachments, deadline=deadline
                     )
         except TimeoutError as exc:
-            raise RelayBusy(f"会话被占用超过 {int(wait_seconds)} 秒") from exc
+            if turn_started:
+                # 锁已经拿到手，超时只能来自主代理这一轮（或更内层），不能报成会话忙
+                raise RelayTimeout("主代理这一轮超时，没有回完") from exc
+            raise RelayBusy(f"会话被占用超过 {int(lock_budget)} 秒") from exc
 
     def _spawn_deferred(
         self,
@@ -493,7 +534,7 @@ class RelayDispatcher:
                     hint,
                     sender_name,
                     attachments,
-                    RELAY_DEFER_MAX_SECONDS,
+                    deadline=time.monotonic() + RELAY_DEFER_MAX_SECONDS,
                 )
             except asyncio.CancelledError:
                 raise
@@ -564,7 +605,14 @@ class RelayDispatcher:
         hint: str,
         sender_name: str,
         attachments: list[str],
+        *,
+        deadline: float | None = None,
     ) -> RelayOutcome:
+        turn_budget = self.timeout_seconds()
+        if deadline is not None:
+            turn_budget = max(0.0, deadline - time.monotonic())
+            if turn_budget <= 0:
+                raise RelayTimeout("总超时预算已用尽，未开始转述")
         context = getattr(self.plugin, "context", None)
         conv_mgr = getattr(context, "conversation_manager", None)
         if context is None or conv_mgr is None:
@@ -611,13 +659,19 @@ class RelayDispatcher:
         req.system_prompt = ""
         req.func_tool = None
 
-        result = await build_main_agent(  # type: ignore[misc]
-            event=event,
-            plugin_context=context,
-            config=config,
-            req=req,
-            plugin_tools=ToolSet(),  # type: ignore[misc]
-        )
+        try:
+            result = await asyncio.wait_for(
+                build_main_agent(  # type: ignore[misc]
+                    event=event,
+                    plugin_context=context,
+                    config=config,
+                    req=req,
+                    plugin_tools=ToolSet(),  # type: ignore[misc]
+                ),
+                timeout=_budget_left(deadline, turn_budget),
+            )
+        except TimeoutError as exc:
+            raise RelayTimeout("构建主代理超时，没有开始转述") from exc
         if result is None:
             raise RelayUnavailable("宿主没能构建主代理（可能没有可用模型）")
 
@@ -644,10 +698,15 @@ class RelayDispatcher:
                 await writer.start_turn(
                     {"kind": "plugin", "umo": umo, "source_id": PLUGIN_NAME}
                 )
-            await asyncio.wait_for(
-                self._drive(runner, int(getattr(config, "max_steps", 8) or 8)),
-                timeout=self.timeout_seconds(),
-            )
+            try:
+                await asyncio.wait_for(
+                    self._drive(runner, int(getattr(config, "max_steps", 8) or 8)),
+                    timeout=_budget_left(deadline, turn_budget),
+                )
+            except TimeoutError as exc:
+                raise RelayTimeout(
+                    f"主代理这一轮超过 {int(turn_budget)} 秒没有回完"
+                ) from exc
             response = runner.get_final_llm_resp()
             reply = str(getattr(response, "completion_text", "") or "").strip()
             has_send_oper = bool(getattr(event, "_has_send_oper", False))
@@ -660,16 +719,22 @@ class RelayDispatcher:
                 # 她决定不打扰用户：不发消息，这一轮也不写进历史
                 status = "cancelled"
             else:
-                saved = bool(
-                    await save_agent_history(  # type: ignore[misc]
-                        req=request,
-                        llm_response=response,
-                        all_messages=runner.run_context.messages,
-                        runner_stats=runner.stats,
-                        commit=self._commit_factory(context, umo, cid),
-                        writer=writer,
+                try:
+                    saved = bool(
+                        await asyncio.wait_for(
+                            save_agent_history(  # type: ignore[misc]
+                                req=request,
+                                llm_response=response,
+                                all_messages=runner.run_context.messages,
+                                runner_stats=runner.stats,
+                                commit=self._commit_factory(context, umo, cid),
+                                writer=writer,
+                            ),
+                            timeout=_budget_left(deadline, turn_budget),
+                        )
                     )
-                )
+                except TimeoutError as exc:
+                    raise RelayTimeout("保存对话历史超时") from exc
                 status = "completed" if saved else "failed"
         finally:
             if writer is not None:
@@ -702,6 +767,20 @@ class RelayDispatcher:
         if reply and not already_sent_plain:
             text_sent = await self._send_text(umo, reply)
         sent = bool(has_send_oper or text_sent)
+        if not sent:
+            # 主代理已经回话，但一个字节都没发出去：必须如实报失败，不能报成功
+            bridge_log(
+                "warning",
+                "relay produced reply but nothing was sent",
+                umo=umo,
+                chars=len(reply),
+            )
+            return RelayOutcome(
+                ok=False,
+                sent=False,
+                characters=len(reply),
+                error="主代理已回话，但这条消息没有发出去",
+            )
         bridge_log(
             "info",
             "relay delivered",
@@ -709,7 +788,7 @@ class RelayDispatcher:
             sent=sent,
             chars=len(reply),
         )
-        return RelayOutcome(ok=True, sent=sent, characters=len(reply))
+        return RelayOutcome(ok=True, sent=True, characters=len(reply))
 
     # ---------------- 同步群聊问答（不发 IM，直接返回正文） ----------------
     async def ask(
@@ -744,9 +823,15 @@ class RelayDispatcher:
                 ok=False, busy=True, error="该会话正在处理中，请稍后再试"
             )
 
-        wait_seconds = min(30.0, self.timeout_seconds())
+        # 总预算：等锁 + 主代理这一轮共用一份；等锁最多 30 秒
+        deadline = time.monotonic() + self.timeout_seconds()
+        wait_seconds = max(0.0, min(30.0, deadline - time.monotonic()))
+        turn_started = False
+        # 先占位再 await：防止两个并发请求都通过防重入检查
+        self._active.add(umo)
         try:
             if _session_locks is None:
+                turn_started = True
                 return await self._host_chat_turn(
                     umo,
                     body,
@@ -755,11 +840,13 @@ class RelayDispatcher:
                     recent_context=recent_context,
                     allow_tools=allow_tools,
                     persist_history=persist_history,
+                    deadline=deadline,
                 )
             try:
                 async with asyncio.timeout(wait_seconds) as timer:
                     async with _session_locks.acquire_lock(umo):
                         timer.reschedule(None)
+                        turn_started = True
                         return await self._host_chat_turn(
                             umo,
                             body,
@@ -768,13 +855,22 @@ class RelayDispatcher:
                             recent_context=recent_context,
                             allow_tools=allow_tools,
                             persist_history=persist_history,
+                            deadline=deadline,
                         )
-            except TimeoutError:
+            except TimeoutError as exc:
+                if turn_started:
+                    # 锁已经拿到手，这不是「会话忙」，不能误导调用方去重试
+                    raise RelayTimeout(
+                        "主代理这一轮超时，没有回完"
+                    ) from exc
                 return HostChatOutcome(
                     ok=False,
                     busy=True,
                     error=f"宿主会话忙碌超过 {int(wait_seconds)} 秒，请稍后再试",
                 )
+        except RelayTimeout as exc:
+            bridge_log("warning", "host chat turn timed out", umo=umo, error=str(exc))
+            return HostChatOutcome(ok=False, error=str(exc))
         except RelayUnavailable as exc:
             return HostChatOutcome(ok=False, error=str(exc))
         except asyncio.CancelledError:
@@ -789,6 +885,8 @@ class RelayDispatcher:
             return HostChatOutcome(
                 ok=False, error=f"{type(exc).__name__}: {exc}"
             )
+        finally:
+            self._active.discard(umo)
 
     async def _host_chat_turn(
         self,
@@ -800,7 +898,13 @@ class RelayDispatcher:
         recent_context: str,
         allow_tools: bool,
         persist_history: bool,
+        deadline: float | None = None,
     ) -> HostChatOutcome:
+        turn_budget = self.timeout_seconds()
+        if deadline is not None:
+            turn_budget = max(0.0, deadline - time.monotonic())
+            if turn_budget <= 0:
+                raise RelayTimeout("总超时预算已用尽，未开始回复")
         context = getattr(self.plugin, "context", None)
         conv_mgr = getattr(context, "conversation_manager", None)
         if context is None or conv_mgr is None:
@@ -849,13 +953,19 @@ class RelayDispatcher:
         req.system_prompt = ""
         req.func_tool = None
 
-        result = await build_main_agent(  # type: ignore[misc]
-            event=event,
-            plugin_context=context,
-            config=config,
-            req=req,
-            plugin_tools=ToolSet(),  # type: ignore[misc]
-        )
+        try:
+            result = await asyncio.wait_for(
+                build_main_agent(  # type: ignore[misc]
+                    event=event,
+                    plugin_context=context,
+                    config=config,
+                    req=req,
+                    plugin_tools=ToolSet(),  # type: ignore[misc]
+                ),
+                timeout=_budget_left(deadline, turn_budget),
+            )
+        except TimeoutError as exc:
+            raise RelayTimeout("构建主代理超时，没有开始回复") from exc
         if result is None:
             raise RelayUnavailable("宿主没能构建主代理（可能没有可用模型）")
 
@@ -874,10 +984,15 @@ class RelayDispatcher:
                 await writer.start_turn(
                     {"kind": "plugin", "umo": umo, "source_id": PLUGIN_NAME}
                 )
-            await asyncio.wait_for(
-                self._drive(runner, int(getattr(config, "max_steps", 1) or 1)),
-                timeout=self.timeout_seconds(),
-            )
+            try:
+                await asyncio.wait_for(
+                    self._drive(runner, int(getattr(config, "max_steps", 1) or 1)),
+                    timeout=_budget_left(deadline, turn_budget),
+                )
+            except TimeoutError as exc:
+                raise RelayTimeout(
+                    f"主代理这一轮超过 {int(turn_budget)} 秒没有回完"
+                ) from exc
             response = runner.get_final_llm_resp()
             reply = str(getattr(response, "completion_text", "") or "").strip()
             silent = is_no_reply(reply)
@@ -885,16 +1000,22 @@ class RelayDispatcher:
                 reply = ""
                 status = "cancelled"
             elif persist_history:
-                persisted = bool(
-                    await save_agent_history(  # type: ignore[misc]
-                        req=request,
-                        llm_response=response,
-                        all_messages=runner.run_context.messages,
-                        runner_stats=runner.stats,
-                        commit=self._commit_factory(context, umo, cid),
-                        writer=writer,
+                try:
+                    persisted = bool(
+                        await asyncio.wait_for(
+                            save_agent_history(  # type: ignore[misc]
+                                req=request,
+                                llm_response=response,
+                                all_messages=runner.run_context.messages,
+                                runner_stats=runner.stats,
+                                commit=self._commit_factory(context, umo, cid),
+                                writer=writer,
+                            ),
+                            timeout=_budget_left(deadline, turn_budget),
+                        )
                     )
-                )
+                except TimeoutError as exc:
+                    raise RelayTimeout("保存对话历史超时") from exc
                 status = "completed" if persisted else "failed"
             else:
                 status = "completed"

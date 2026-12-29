@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import os
 import importlib.util
 import subprocess
 from pathlib import Path
@@ -13,10 +12,10 @@ import pytest
 from aiohttp import web
 
 PLUGIN_DIR = Path(__file__).resolve().parent.parent
-MCP_DIR = PLUGIN_DIR / "mcp"
-MCP_SERVER_PATH = MCP_DIR / "astrbot_mcp_server.py"
+SHARED_DIR = Path(__file__).resolve().parent.parent / "mcp"
+MCP_SERVER_PATH = SHARED_DIR / "astrbot_mcp_server.py"
 DEV_PUSH_PS1 = PLUGIN_DIR / "astrbot_push.ps1"
-SHARED_PUSH_PS1 = Path(os.environ["OPENBOT_SHARED_DIR"]) / "astrbot_push.ps1" if os.environ.get("OPENBOT_SHARED_DIR") else None
+SHARED_PUSH_PS1 = (Path(__file__).resolve().parent.parent / "astrbot_push.ps1")
 
 
 def _load_mcp_server_module() -> Any:
@@ -92,14 +91,14 @@ async def test_mcp_server_top_level_umo_and_send_im(
 
         # 2) astrbot_call_mcp_tool puts umo at top-level JSON, NOT inside arguments
         r2 = await mod.astrbot_call_mcp_tool(
-            server_name="demo_mcp",
+            server_name="memos",
             tool_name="search_memory",
             arguments_json='{"q": "coffee"}',
             umo="aiocqhttp:FriendMessage:100001",
         )
         assert r2 == "mcp-ok"
         path2, body2 = captured[1]
-        assert path2 == "/v1/mcp/servers/demo_mcp/tools/search_memory/call"
+        assert path2 == "/v1/mcp/servers/memos/tools/search_memory/call"
         assert body2["umo"] == "aiocqhttp:FriendMessage:100001"
         assert body2["arguments"] == {"q": "coffee"}
         assert "umo" not in body2["arguments"]
@@ -123,11 +122,12 @@ async def test_mcp_server_top_level_umo_and_send_im(
 
 def test_astrbot_push_ps1_syntax_and_shared_sync() -> None:
     assert DEV_PUSH_PS1.is_file()
-    if SHARED_PUSH_PS1 is not None and SHARED_PUSH_PS1.is_file():
-        # Exact byte equality between plugin copy and Shared copy when OPENBOT_SHARED_DIR is configured
-        h_dev = hashlib.sha256(DEV_PUSH_PS1.read_bytes()).hexdigest()
-        h_shared = hashlib.sha256(SHARED_PUSH_PS1.read_bytes()).hexdigest()
-        assert h_dev == h_shared, f"astrbot_push.ps1 mismatch: dev={h_dev[:12]} shared={h_shared[:12]}"
+    assert SHARED_PUSH_PS1.is_file()
+
+    # Exact byte equality between plugin copy and Shared copy
+    h_dev = hashlib.sha256(DEV_PUSH_PS1.read_bytes()).hexdigest()
+    h_shared = hashlib.sha256(SHARED_PUSH_PS1.read_bytes()).hexdigest()
+    assert h_dev == h_shared, f"astrbot_push.ps1 mismatch: dev={h_dev[:12]} shared={h_shared[:12]}"
 
     # Windows PowerShell 5.1 parser check (zero syntax errors)
     ps_cmd = (

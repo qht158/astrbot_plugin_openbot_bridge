@@ -16,6 +16,7 @@ import json
 import os
 import secrets
 import shutil
+import signal
 import sys
 import time
 from pathlib import Path
@@ -37,6 +38,9 @@ from .utils import (
     VALID_DELIVERY_MODES,
     VERSION,
     _default_callback_dir,
+    as_bool,
+    as_float,
+    as_int,
     audit_log,
     backups_dir,
     bridge_log,
@@ -49,6 +53,8 @@ MAX_MEDIA_FILES = 9
 MAX_TEXT_FILE_BYTES = 512 * 1024
 
 # 技能脚本允许继承的环境变量（其余全部丢弃，防止读到 API key）
+# 刻意不传 APPDATA / LOCALAPPDATA / HOMEDRIVE / HOMEPATH：
+# 那里放着 OpenBot 的 token、AstrBot 配置等本地凭据，脚本不需要也不应该知道。
 _ENV_WHITELIST = (
     "PATH",
     "PATHEXT",
@@ -59,10 +65,6 @@ _ENV_WHITELIST = (
     "TEMP",
     "TMP",
     "USERPROFILE",
-    "APPDATA",
-    "LOCALAPPDATA",
-    "HOMEDRIVE",
-    "HOMEPATH",
     "PYTHONIOENCODING",
     "PYTHONUTF8",
     "PYTHONPATH",
@@ -72,6 +74,10 @@ _ENV_WHITELIST = (
     "PROCESSOR_ARCHITECTURE",
 )
 _ENV_BLOCK_HINTS = ("KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL")
+
+# 技能脚本单路输出上限（字节）：超过就终止脚本，避免把 AstrBot 内存打爆
+MAX_SCRIPT_OUTPUT_BYTES = 2 * 1024 * 1024
+_SCRIPT_READ_CHUNK = 64 * 1024
 
 
 class _SyntheticEvent:
@@ -131,6 +137,24 @@ def safe_subprocess_env() -> dict[str, str]:
     return env
 
 
+def _strict_bool(value: Any) -> bool | None:
+    """只接受明确的布尔写法；无法判定时返回 None（调用方必须报 400）。
+
+    不能用 bool()：字符串 "false" / "0" / "no" 会被当成 True。
+    """
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in ("1", "true", "yes", "on", "y", "t", "是", "开"):
+            return True
+        if text in ("0", "false", "no", "off", "n", "f", "否", "关"):
+            return False
+    return None
+
+
 async def _kill_process_tree(proc: asyncio.subprocess.Process) -> None:
     """超时时连同子进程一起杀掉，避免脚本留下孤儿进程。"""
     if proc.returncode is not None:
@@ -149,10 +173,94 @@ async def _kill_process_tree(proc: asyncio.subprocess.Process) -> None:
             await killer.wait()
         except Exception:  # noqa: BLE001
             pass
+    else:
+        # POSIX：脚本跑在新进程组里，杀整组才能带走它自己拉起的子进程
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        except Exception:  # noqa: BLE001
+            pass
     try:
         proc.kill()
     except ProcessLookupError:
         pass
+
+
+def _close_process_pipes(proc: asyncio.subprocess.Process) -> None:
+    """回收子进程的管道 transport，避免被取消后留下「未关闭的 transport」告警。"""
+    transport = getattr(proc, "_transport", None)
+    close = getattr(transport, "close", None)
+    if callable(close):
+        try:
+            close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+async def _read_capped(stream: Any, limit: int) -> tuple[bytes, bool]:
+    """流式读取并限制总字节数；超限返回 overflow=True，调用方必须终止脚本。"""
+    if stream is None:
+        return b"", False
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await stream.read(_SCRIPT_READ_CHUNK)
+        if not chunk:
+            break
+        if total + len(chunk) > limit:
+            keep = max(0, limit - total)
+            if keep:
+                chunks.append(chunk[:keep])
+            return b"".join(chunks), True
+        chunks.append(chunk)
+        total += len(chunk)
+    return b"".join(chunks), False
+
+
+async def _communicate_capped(
+    proc: asyncio.subprocess.Process,
+) -> tuple[bytes, bytes, bool]:
+    """同时读 stdout/stderr（带上限），返回 (out, err, overflow)。
+
+    任一流超限就立刻杀掉整棵进程树：否则脚本会卡在写满的管道上，
+    另一个流永远等不到 EOF，最终只会拖到 timeout 报 504，而不是 413。
+    """
+    out_task = asyncio.create_task(_read_capped(proc.stdout, MAX_SCRIPT_OUTPUT_BYTES))
+    err_task = asyncio.create_task(_read_capped(proc.stderr, MAX_SCRIPT_OUTPUT_BYTES))
+    results: dict[Any, tuple[bytes, bool]] = {}
+    pending: set[Any] = {out_task, err_task}
+    try:
+        while pending:
+            done, pending = await asyncio.wait(
+                pending, return_when=asyncio.FIRST_COMPLETED
+            )
+            for task in done:
+                results[task] = task.result()
+            if any(over for _data, over in results.values()):
+                await _kill_process_tree(proc)
+                leftovers = list(pending)
+                for task in leftovers:
+                    task.cancel()
+                if leftovers:
+                    await asyncio.gather(*leftovers, return_exceptions=True)
+                pending = set()
+                break
+    except BaseException:
+        for task in (out_task, err_task):
+            task.cancel()
+        raise
+
+    out_b, out_over = results.get(out_task, (b"", True))
+    err_b, err_over = results.get(err_task, (b"", True))
+    overflow = bool(out_over or err_over)
+    if overflow:
+        await _kill_process_tree(proc)
+    try:
+        await proc.wait()
+    except Exception:  # noqa: BLE001
+        pass
+    if overflow:
+        _close_process_pipes(proc)
+    return out_b, err_b, overflow
 
 
 class CallbackServer:
@@ -193,9 +301,11 @@ class CallbackServer:
             if self.runner is not None:
                 return
             self.token = secrets.token_urlsafe(32)
-            concurrency = int(self._cfg("callback", "max_concurrency", 16) or 16)
+            concurrency = as_int(self._cfg("callback", "max_concurrency", 16), 16) or 16
             self._sem = asyncio.Semaphore(max(1, concurrency))
-            script_limit = int(self._cfg("callback", "skill_script_concurrency", 2) or 2)
+            script_limit = (
+                as_int(self._cfg("callback", "skill_script_concurrency", 2), 2) or 2
+            )
             self._script_sem = asyncio.Semaphore(max(1, script_limit))
 
             app = web.Application(
@@ -238,7 +348,7 @@ class CallbackServer:
             runner = web.AppRunner(app, access_log=None)
             await runner.setup()
 
-            preferred_port = int(self._cfg("callback", "port", 16185) or 16185)
+            preferred_port = as_int(self._cfg("callback", "port", 16185), 16185) or 16185
             bound_port = preferred_port
             site: web.TCPSite | None = None
             for attempt in range(3):
@@ -364,7 +474,7 @@ class CallbackServer:
         return web.json_response({"error": "unauthorized"}, status=401)
 
     def management_allowed(self) -> bool:
-        return bool(self._cfg("callback", "allow_management_ops", True))
+        return as_bool(self._cfg("callback", "allow_management_ops", True), True)
 
     def _management_blocked(self) -> web.Response:
         return web.json_response(
@@ -392,7 +502,7 @@ class CallbackServer:
         return self.plugin.event_for(umo, sender_id)
 
     async def _invoke_with_timeout(self, tool: Any, arguments: dict[str, Any], event: Any) -> str:
-        timeout = float(self._cfg("callback", "tool_call_timeout_seconds", 120) or 120)
+        timeout = as_float(self._cfg("callback", "tool_call_timeout_seconds", 120), 120.0)
         return await asyncio.wait_for(
             self.plugin._invoke_astrbot_tool(tool, arguments, event=event),
             timeout=max(5.0, timeout),
@@ -726,8 +836,8 @@ class CallbackServer:
         if not self._check_auth(request):
             return self._unauthorized()
         if not (
-            bool(self._cfg("callback", "progress_enabled", True))
-            and bool(self._cfg("progress", "enable_progress", True))
+            as_bool(self._cfg("callback", "progress_enabled", True), True)
+            and as_bool(self._cfg("progress", "enable_progress", True), True)
         ):
             return web.json_response(
                 {"status": "error", "error": "进度心跳接口已在插件配置中关闭。"},
@@ -1024,8 +1134,14 @@ class CallbackServer:
                 },
                 status=400,
             )
-        # test 是只读探测，允许；其余动作会改配置，受管理开关约束
-        if action != "test" and not self.management_allowed():
+        # 所有动作（包括 test）都会真实启动 stdio 进程或发起外连，一律受管理开关约束
+        if not self.management_allowed():
+            audit_log(
+                f"mcp.{action or 'unknown'}",
+                target=server_name,
+                params=body,
+                status="blocked",
+            )
             return self._management_blocked()
 
         cfg_doc = mgr.load_mcp_config()
@@ -1075,18 +1191,19 @@ class CallbackServer:
                     )
                 merged = dict(new_cfg)
                 merged.setdefault("active", True)
+                merged["active"] = as_bool(merged.get("active", True), True)
                 servers[server_name] = merged
                 mgr.save_mcp_config(cfg_doc)
                 if server_name in getattr(mgr, "mcp_server_runtime_view", {}):
                     await mgr.disable_mcp_server(server_name)
-                if bool(merged.get("active", True)):
+                if merged["active"]:
                     await mgr.enable_mcp_server(server_name, merged)
                 return web.json_response(
                     {
                         "status": "ok",
                         "server": server_name,
                         "action": "save",
-                        "active": bool(merged.get("active", True)),
+                        "active": merged["active"],
                         "transport": self.plugin._safe_mcp_transport(merged),
                     }
                 )
@@ -1264,8 +1381,18 @@ class CallbackServer:
         name = str(body.get("name") or "").strip()
         description = str(body.get("description") or "").strip()
         instructions = str(body.get("instructions") or "").strip()
-        overwrite = bool(body.get("overwrite", False))
-        activate = bool(body.get("activate", True))
+        overwrite = _strict_bool(body.get("overwrite", False))
+        if overwrite is None:
+            return web.json_response(
+                {"status": "error", "error": "overwrite 必须是布尔值（true/false）。"},
+                status=400,
+            )
+        activate = _strict_bool(body.get("activate", True))
+        if activate is None:
+            return web.json_response(
+                {"status": "error", "error": "activate 必须是布尔值（true/false）。"},
+                status=400,
+            )
         extra_files = body.get("files") or {}
 
         if not self.plugin._is_valid_skill_name(name):
@@ -1329,7 +1456,16 @@ class CallbackServer:
             validated_files.append((target, content))
 
         if existing is not None and overwrite:
-            self._archive_skill(name, skill_dir)
+            backup = self._archive_skill(name, skill_dir)
+            if backup is None and skill_dir.exists():
+                # 备份失败还继续写 = 原技能永久丢失，必须 fail closed
+                return web.json_response(
+                    {
+                        "status": "error",
+                        "error": f"备份技能 {name} 失败，已中止覆盖（原技能未改动）。",
+                    },
+                    status=500,
+                )
         skill_dir.mkdir(parents=True, exist_ok=True)
         skill_md_content = self.plugin._build_skill_markdown(name, description, instructions)
         (skill_dir / "SKILL.md").write_text(skill_md_content, encoding="utf-8")
@@ -1422,8 +1558,9 @@ class CallbackServer:
                     status=403,
                 )
             if action == "delete":
-                if bool(self._cfg("callback", "require_delete_confirm", True)) and not bool(
-                    body.get("confirm")
+                confirm = _strict_bool(body.get("confirm"))
+                if as_bool(self._cfg("callback", "require_delete_confirm", True), True) and (
+                    confirm is not True
                 ):
                     return web.json_response(
                         {
@@ -1433,6 +1570,15 @@ class CallbackServer:
                         status=400,
                     )
                 backup = self._archive_skill(name, skill_dir)
+                if backup is None and skill_dir.exists():
+                    # 备份失败还继续删 = 技能永久丢失，必须 fail closed
+                    return web.json_response(
+                        {
+                            "status": "error",
+                            "error": f"备份技能 {name} 失败，已中止删除（原技能未改动）。",
+                        },
+                        status=500,
+                    )
                 sm.delete_skill(name)
                 audit_log("skill.delete", target=name, params=body)
                 return web.json_response(
@@ -1461,7 +1607,15 @@ class CallbackServer:
                     try:
                         shutil.copy2(target, target.with_name(target.name + ".bak"))
                     except OSError as exc:
+                        # 备份失败还继续写 = 原文件永久丢失，必须 fail closed
                         logger.warning("[openbot-bridge] 备份 %s 失败：%s", target, exc)
+                        return web.json_response(
+                            {
+                                "status": "error",
+                                "error": f"备份 {rel_path} 失败，已中止写入（原文件未改动）。",
+                            },
+                            status=500,
+                        )
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(content, encoding="utf-8")
                 audit_log("skill.write_file", target=f"{name}/{rel_path}", params=body)
@@ -1550,6 +1704,10 @@ class CallbackServer:
         semaphore = self._script_sem or asyncio.Semaphore(1)
         started = time.perf_counter()
         async with semaphore:
+            spawn_kwargs: dict[str, Any] = {}
+            if os.name != "nt":
+                # 新进程组：超时时才能连同脚本拉起的子进程一起杀掉
+                spawn_kwargs["start_new_session"] = True
             try:
                 proc = await asyncio.create_subprocess_exec(
                     sys.executable,
@@ -1560,6 +1718,7 @@ class CallbackServer:
                     stdin=asyncio.subprocess.DEVNULL,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
+                    **spawn_kwargs,
                 )
             except Exception as exc:  # noqa: BLE001
                 audit_log("skill.run_script", target=f"{name}/{raw_script}", params=body, status="error")
@@ -1568,15 +1727,16 @@ class CallbackServer:
                 )
 
             try:
-                stdout_b, stderr_b = await asyncio.wait_for(
-                    proc.communicate(), timeout=timeout_s
+                stdout_b, stderr_b, overflow = await asyncio.wait_for(
+                    _communicate_capped(proc), timeout=timeout_s
                 )
             except asyncio.TimeoutError:
                 await _kill_process_tree(proc)
                 try:
-                    await asyncio.wait_for(proc.communicate(), timeout=5)
+                    await asyncio.wait_for(proc.wait(), timeout=5)
                 except Exception:  # noqa: BLE001
                     pass
+                _close_process_pipes(proc)
                 audit_log(
                     "skill.run_script",
                     target=f"{name}/{raw_script}",
@@ -1587,6 +1747,35 @@ class CallbackServer:
                 return web.json_response(
                     {"status": "error", "error": f"技能脚本执行超过 {int(timeout_s)} 秒已超时终止。"},
                     status=504,
+                )
+            except BaseException:
+                # 客户端断开/任务取消：子进程不能残留（清理本身不能再抛）
+                try:
+                    await _kill_process_tree(proc)
+                    await asyncio.wait_for(proc.wait(), timeout=5)
+                    _close_process_pipes(proc)
+                except BaseException:  # noqa: BLE001
+                    pass
+                raise
+
+            if overflow:
+                audit_log(
+                    "skill.run_script",
+                    target=f"{name}/{raw_script}",
+                    params=body,
+                    status="output_overflow",
+                    elapsed_ms=(time.perf_counter() - started) * 1000,
+                )
+                return web.json_response(
+                    {
+                        "status": "error",
+                        "script": raw_script,
+                        "error": (
+                            f"技能脚本输出超过 {MAX_SCRIPT_OUTPUT_BYTES // (1024 * 1024)} MB "
+                            "上限，已终止。"
+                        ),
+                    },
+                    status=413,
                 )
 
         stdout_s = stdout_b.decode("utf-8", errors="replace")[:16000]

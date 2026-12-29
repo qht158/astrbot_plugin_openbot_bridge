@@ -19,10 +19,10 @@ from typing import Any
 
 PLUGIN_NAME = "astrbot_plugin_openbot_bridge"
 CLIENT_MESSAGE_PREFIX = "astrbot-bridge"
-VERSION = "1.8.1"
+VERSION = "1.8.3"
 
 # 回传投递方式：
-#   relay  私信唤醒宿主主代理，由她用自己的口吻转述给用户
+#   relay  私信唤醒宿主主代理（宿主主代理），由她用自己的口吻转述给用户
 #   direct 插件直接把文字发到会话（v1.5.x 行为，完全向后兼容）
 #   silent 只写对话上下文，不给用户发任何消息
 VALID_DELIVERY_MODES = ("relay", "direct", "silent")
@@ -117,6 +117,66 @@ def backups_dir() -> Path:
     except OSError:
         pass
     return path
+
+
+# ----------------------------------------------------------------------
+# 配置严格解析（绝不吞掉合法的 0，也绝不把 "false" 当成 True）
+# ----------------------------------------------------------------------
+_TRUE_TEXT = {"1", "true", "yes", "on", "y", "t", "是", "开"}
+_FALSE_TEXT = {"0", "false", "no", "off", "n", "f", "否", "关"}
+
+
+def as_bool(value: Any, default: bool = False) -> bool:
+    """严格解析布尔值。
+
+    绝不能用 bool()：bool("false") 是 True，会把配置/请求体里的假值当真值放行。
+    None 与无法识别的文本退回 default。
+    """
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return default
+    if isinstance(value, (int, float)):
+        return bool(value)
+    text = str(value).strip().lower()
+    if not text:
+        return default
+    if text in _TRUE_TEXT:
+        return True
+    if text in _FALSE_TEXT:
+        return False
+    return default
+
+
+def as_int(value: Any, default: int = 0) -> int:
+    """严格解析整数：合法的 0 必须原样保留（不能被 `or 默认值` 吞掉）。"""
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return int(value)
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        pass
+    try:
+        return int(float(str(value).strip()))
+    except (TypeError, ValueError):
+        return default
+
+
+def as_float(value: Any, default: float = 0.0) -> float:
+    """严格解析浮点数：合法的 0.0 必须原样保留，NaN / inf 退回 default。"""
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return float(value)
+    try:
+        out = float(str(value).strip()) if isinstance(value, str) else float(value)
+    except (TypeError, ValueError):
+        return default
+    if out != out or out in (float("inf"), float("-inf")):
+        return default
+    return out
 
 
 # ----------------------------------------------------------------------

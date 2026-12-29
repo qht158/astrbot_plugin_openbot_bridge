@@ -165,11 +165,11 @@ def builder(**overrides: Any) -> InboundBuilder:
 @pytest.mark.asyncio
 async def test_reply_none_chain_and_empty_text_degrades() -> None:
     ctx = await builder(enable_media=False, enable_history=False).build(
-        Event([Reply(chain=None, message_str="", sender_nickname="测试助手", sender_id="9")]),
+        Event([Reply(chain=None, message_str="", sender_nickname="宿主主代理", sender_id="9")]),
         "看看引用",
     )
     assert "[引用消息]" in ctx.full_text
-    assert "发言人「测试助手」：（无文字内容）" in ctx.full_text
+    assert "发言人「宿主主代理」：（无文字内容）" in ctx.full_text
 
 
 @pytest.mark.asyncio
@@ -204,7 +204,7 @@ async def test_reply_composite_chain_outline_and_media_paths(tmp_path: Path) -> 
         Record(str(rec)),
     ]
     ctx = await builder(enable_history=False).build(
-        Event([Reply(chain=chain, message_str="", sender_nickname="测试助手", sender_id="9")]),
+        Event([Reply(chain=chain, message_str="", sender_nickname="宿主主代理", sender_id="9")]),
         "帮我看图",
     )
     outline = ctx.reference_block
@@ -284,7 +284,7 @@ async def test_nested_reply_media_deduplicated(tmp_path: Path) -> None:
     img.write_bytes(b"\x89PNG\r\n\x1a\n")
     event = Event(
         [
-            Reply(chain=[Plain("引用"), Image(str(img))], message_str="引用", sender_nickname="测试助手"),
+            Reply(chain=[Plain("引用"), Image(str(img))], message_str="引用", sender_nickname="宿主主代理"),
             Image(str(img)),
         ]
     )
@@ -536,7 +536,7 @@ async def test_component_iteration_failure_returns_text() -> None:
 @pytest.mark.asyncio
 async def test_build_inbound_context_helper_matches_builder() -> None:
     ctx = await build_inbound_context(
-        Event([Reply(chain=None, message_str="引用内容", sender_nickname="测试助手")]),
+        Event([Reply(chain=None, message_str="引用内容", sender_nickname="宿主主代理")]),
         "问题",
         cfg=make_cfg(enable_media=False, enable_history=False),
     )
@@ -579,7 +579,7 @@ def _reply_event() -> BridgeFakeEvent:
         sender_id="888",
         admin=True,
         text="这图什么意思",
-        components=[Reply(chain=None, message_str="被引用的原话", sender_nickname="测试助手")],
+        components=[Reply(chain=None, message_str="被引用的原话", sender_nickname="宿主主代理")],
     )
 
 

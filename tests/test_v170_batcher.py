@@ -87,18 +87,35 @@ def make_cfg(overrides: dict[tuple[str, str], Any] | None = None):
 
 QUIET_ALL_DAY = {("batcher", "quiet_hours_enabled"): True, ("batcher", "quiet_hours_range"): "00:00-23:59"}
 
+# 批次按 (会话, 批次号) 隔离：登记批次与造记录必须用同一个会话
+UMO = "aiocqhttp:FriendMessage:1"
+
 
 class RelaySpy:
-    """记录 relay_handler 调用；默认返回成功。"""
+    """记录 relay_handler 调用；默认返回“已成功转述”（ok 且 sent）。"""
 
-    def __init__(self, *, ok: bool = True, fallback: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        ok: bool = True,
+        fallback: bool = False,
+        sent: bool | None = None,
+    ) -> None:
         self.calls: list[dict[str, Any]] = []
         self.ok = ok
         self.fallback = fallback
+        self.sent = ok if sent is None else sent
 
     async def __call__(self, **kwargs: Any) -> Any:
         self.calls.append(kwargs)
-        return SimpleNamespace(ok=self.ok, fallback=self.fallback, deferred=False, silent=False)
+        return SimpleNamespace(
+            ok=self.ok,
+            fallback=self.fallback,
+            deferred=False,
+            silent=False,
+            sent=self.sent,
+            error="" if self.ok else "relay failed",
+        )
 
     @property
     def texts(self) -> list[str]:
@@ -189,7 +206,7 @@ def test_start_batch_rejects_single_and_invalid() -> None:
 @pytest.mark.asyncio
 async def test_should_buffer_only_for_relay_in_open_batch() -> None:
     manager = make_batch_manager(relay=RelaySpy())
-    manager.start_batch("batch-1", "umo", 2)
+    manager.start_batch("batch-1", UMO, 2)
 
     assert manager.should_buffer(make_record("a1")) is True
     assert manager.should_buffer(make_record("a2", mode="direct")) is False
@@ -207,7 +224,7 @@ async def test_should_buffer_only_for_relay_in_open_batch() -> None:
 async def test_flush_immediately_when_all_terminal() -> None:
     relay = RelaySpy()
     manager = make_batch_manager(relay=relay)
-    manager.start_batch("batch-1", "umo", 2)
+    manager.start_batch("batch-1", UMO, 2)
 
     assert await manager.add_result(make_record("a1"), answer="第一个结论") is True
     assert relay.calls == []  # 还有 1 个没到，先等
@@ -227,7 +244,7 @@ async def test_flush_immediately_when_all_terminal() -> None:
 async def test_window_starts_only_on_first_terminal_result() -> None:
     relay = RelaySpy()
     manager = make_batch_manager(relay=relay)
-    manager.start_batch("batch-1", "umo", 3)
+    manager.start_batch("batch-1", UMO, 3)
 
     # 派单后干等超过窗口：绝不能空 flush
     await asyncio.sleep(3.2)
@@ -236,7 +253,7 @@ async def test_window_starts_only_on_first_terminal_result() -> None:
 
     record = make_record("b1")
     await manager.add_result(record, answer="已完成 1 个")
-    assert manager._batches["batch-1"].first_result_at > 0
+    assert manager._batches[(UMO, "batch-1")].first_result_at > 0
     assert len(manager._timers) == 1  # 这时才起表
     assert relay.calls == []
 
@@ -250,7 +267,7 @@ async def test_window_starts_only_on_first_terminal_result() -> None:
 async def test_mixed_statuses_summary_icons() -> None:
     relay = RelaySpy()
     manager = make_batch_manager(relay=relay)
-    manager.start_batch("batch-1", "umo", 3)
+    manager.start_batch("batch-1", UMO, 3)
 
     await manager.add_result(make_record("c1"), answer="干完了")
     await manager.add_result(make_record("c2", status="failed", error="测试挂了"), reason="测试挂了")
@@ -267,7 +284,7 @@ async def test_mixed_statuses_summary_icons() -> None:
 async def test_late_result_after_flush_is_delivered_individually() -> None:
     relay = RelaySpy()
     manager = make_batch_manager(relay=relay)
-    manager.start_batch("batch-1", "umo", 2)
+    manager.start_batch("batch-1", UMO, 2)
 
     await manager.add_result(make_record("d1"), answer="先完成的")
     await asyncio.sleep(3.3)
@@ -279,7 +296,7 @@ async def test_late_result_after_flush_is_delivered_individually() -> None:
     assert relay.calls[-1]["text"] == "先完成的" or "先完成的" in relay.texts[0]
     TaskRecord  # 保持 import 有用
     assert manager.should_buffer(late) is False
-    assert manager._batches["batch-1"].flushed is True
+    assert manager._batches[(UMO, "batch-1")].flushed is True
 
 
 # ----------------------------------------------------------------------
@@ -290,7 +307,7 @@ async def test_batch_flush_degrades_to_silent_in_quiet_hours() -> None:
     relay = RelaySpy()
     silent = SilentSpy()
     manager = make_batch_manager(relay=relay, silent=silent, overrides=QUIET_ALL_DAY)
-    manager.start_batch("batch-1", "umo", 2)
+    manager.start_batch("batch-1", UMO, 2)
 
     await manager.add_result(make_record("e1"), answer="夜间结论一")
     await manager.add_result(make_record("e2"), answer="夜间结论二")
@@ -309,7 +326,7 @@ async def test_urgent_result_makes_whole_batch_urgent() -> None:
     relay = RelaySpy()
     silent = SilentSpy()
     manager = make_batch_manager(relay=relay, silent=silent, overrides=QUIET_ALL_DAY)
-    manager.start_batch("batch-1", "umo", 2)
+    manager.start_batch("batch-1", UMO, 2)
 
     await manager.add_result(make_record("f1"), answer="普通结论")
     await manager.add_result(make_record("f2", urgent=True), answer="紧急结论")
@@ -324,8 +341,8 @@ async def test_batch_start_with_urgent_is_exempt() -> None:
     relay = RelaySpy()
     silent = SilentSpy()
     manager = make_batch_manager(relay=relay, silent=silent, overrides=QUIET_ALL_DAY)
-    manager.start_batch("batch-1", "umo", 1, urgent=True)  # 单任务不进汇聚，仅验证 urgent 登记
-    manager.start_batch("batch-2", "umo", 2, urgent=True)
+    manager.start_batch("batch-1", UMO, 1, urgent=True)  # 单任务不进汇聚，仅验证 urgent 登记
+    manager.start_batch("batch-2", UMO, 2, urgent=True)
 
     await manager.add_result(make_record("g1", batch_id="batch-2"), answer="一")
     await manager.add_result(make_record("g2", batch_id="batch-2"), answer="二")
@@ -338,7 +355,7 @@ async def test_relay_failure_falls_back_to_direct_in_batch() -> None:
     relay = RelaySpy(ok=False)
     direct: list[str] = []
     manager = make_batch_manager(relay=relay, direct=direct)
-    manager.start_batch("batch-1", "umo", 1 + 1)
+    manager.start_batch("batch-1", UMO, 1 + 1)
 
     await manager.add_result(make_record("h1"), answer="一")
     await manager.add_result(make_record("h2"), answer="二")
@@ -351,7 +368,7 @@ async def test_shutdown_cancels_timers_and_archives_silently() -> None:
     relay = RelaySpy()
     silent = SilentSpy()
     manager = make_batch_manager(relay=relay, silent=silent)
-    manager.start_batch("batch-1", "umo", 3)
+    manager.start_batch("batch-1", UMO, 3)
     await manager.add_result(make_record("i1"), answer="停机前的结论")
     assert len(manager._timers) == 1
 
@@ -598,7 +615,7 @@ async def test_agent_all_shares_batch_id_and_registers_batch() -> None:
     batch_ids = {record.batch_id for record in records}
     assert len(batch_ids) == 1 and next(iter(batch_ids))
     assert all(record.delivery_mode == "relay" for record in records)
-    batch = plugin.tasks.batcher._batches[next(iter(batch_ids))]
+    batch = plugin.tasks.batcher._batches[(event.unified_msg_origin, next(iter(batch_ids)))]
     assert batch.expected_count == 3
     await plugin.terminate()
 

@@ -35,6 +35,8 @@ class FakeMCPManager:
             }
         }
         self.saved = 0
+        self.test_calls: list[dict[str, Any]] = []
+        self.enable_calls: list[str] = []
 
     def load_mcp_config(self) -> dict[str, Any]:
         return self.cfg
@@ -44,9 +46,11 @@ class FakeMCPManager:
         self.saved += 1
 
     async def test_mcp_server_connection(self, cfg: dict[str, Any]) -> list[str]:
+        self.test_calls.append(dict(cfg))
         return ["ping_tool"]
 
     async def enable_mcp_server(self, name: str, cfg: dict[str, Any]) -> None:
+        self.enable_calls.append(name)
         self.mcp_server_runtime_view[name] = {"active": True}
 
     async def disable_mcp_server(self, name: str) -> None:
@@ -228,30 +232,44 @@ async def test_callback_management_gate_and_self_mcp_antiloop(
 
     try:
         async with aiohttp.ClientSession() as session:
-            # Read-only endpoints + MCP test allowed when allow_management_ops=False
+            # Read-only endpoints stay open when allow_management_ops=False
             async with session.get(f"{url}/v1/tools", headers=headers) as r:
                 assert r.status == 200
             async with session.get(f"{url}/v1/mcp/servers", headers=headers) as r:
                 assert r.status == 200
             async with session.get(f"{url}/v1/skills", headers=headers) as r:
                 assert r.status == 200
-            async with session.post(
-                f"{url}/v1/mcp/servers/good_srv/action",
-                headers=headers,
-                json={"action": "test"},
-            ) as r:
-                assert r.status == 200
+
+            # action=test 是管理操作：stdio / HTTP 两种配置都不得放行，且不能有任何副作用
+            for test_cfg in (
+                {"command": "python", "args": ["srv.py"]},
+                {"url": "http://127.0.0.1:9/mcp"},
+            ):
+                async with session.post(
+                    f"{url}/v1/mcp/servers/good_srv/action",
+                    headers=headers,
+                    json={"action": "test", "config": test_cfg},
+                ) as r:
+                    assert r.status == 403, f"test 必须被管理门禁拦截：{test_cfg}"
+            assert mgr.test_calls == [], "被拒绝的 test 不得启动 stdio 进程或发起外连"
+            assert mgr.saved == 0, "被拒绝的 test 不得保存 MCP 配置"
+            assert mgr.enable_calls == []
 
             # Write/script actions blocked with 403 when allow_management_ops=False
             for method, path, payload in [
                 ("POST", "/v1/mcp/servers/good_srv/action", {"action": "save", "config": {"url": "http://127.0.0.1:9"}}),
                 ("POST", "/v1/mcp/servers/good_srv/action", {"action": "delete"}),
+                ("POST", "/v1/mcp/servers/good_srv/action", {"action": "enable"}),
+                ("POST", "/v1/mcp/servers/good_srv/action", {"action": "reload"}),
                 ("POST", "/v1/skills", {"name": "new-sk", "description": "d", "instructions": "i"}),
                 ("POST", "/v1/skills/demo/action", {"action": "write_file", "relative_path": "SKILL.md", "content": "x"}),
                 ("POST", "/v1/skills/demo/run_script", {"script_path": "scripts/ok.py"}),
             ]:
                 async with session.request(method, f"{url}{path}", headers=headers, json=payload) as r:
                     assert r.status == 403, f"Expected 403 for {path} {payload}, got {r.status}"
+            assert mgr.test_calls == []
+            assert mgr.saved == 0
+            assert mgr.enable_calls == []
 
             # Now enable management ops and verify _is_self_mcp_config blocks test/save/enable/reload
             plugin.config["callback"]["allow_management_ops"] = True
@@ -268,6 +286,8 @@ async def test_callback_management_gate_and_self_mcp_antiloop(
                     json=act_payload,
                 ) as r:
                     assert r.status == 403, f"Anti-loop failed for {act_payload}"
+            assert mgr.test_calls == [], "自注册防循环不得启动进程"
+            assert mgr.saved == 0, "自注册防循环不得保存配置"
     finally:
         await plugin.terminate()
 

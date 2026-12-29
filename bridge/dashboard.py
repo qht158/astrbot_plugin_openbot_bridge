@@ -26,6 +26,8 @@ from .utils import (
     VALID_DELIVERY_MODES,
     VERSION,
     _astrbot_data_root,
+    as_bool,
+    as_int,
     clamp_int,
     clamp_relay_max_chars,
     clamp_relay_timeout,
@@ -385,7 +387,7 @@ class BridgeDashboardService:
             "summary": {
                 "openbot_connected": openbot_connected,
                 "openbot_error": openbot_error,
-                "openbot_url": str(conn_info.get("url") or ""),
+                "openbot_url": str(conn_info.get("base_url") or conn_info.get("url") or ""),
                 "agent_count": len(agents),
                 "target_agent": target_agent,
                 "session_count": len(sessions),
@@ -410,46 +412,46 @@ class BridgeDashboardService:
             "config": {
                 "bridge_general": {
                     "target_agent": target_agent,
-                    "only_admin": bool(self._cfg("bridge_general", "only_admin", True)),
+                    "only_admin": as_bool(self._cfg("bridge_general", "only_admin", True), True),
                     "allowed_sender_ids": allowed_senders,
                     "allowed_umos": allowed_umos,
-                    "forward_all": bool(self._cfg("bridge_general", "forward_all", False)),
+                    "forward_all": as_bool(self._cfg("bridge_general", "forward_all", False), False),
                     "forward_umos": forward_umos,
-                    "forward_group_require_at": bool(
-                        self._cfg("bridge_general", "forward_group_require_at", True)
+                    "forward_group_require_at": as_bool(
+                        self._cfg("bridge_general", "forward_group_require_at", True), True
                     ),
-                    "max_all_targets": int(
-                        self._cfg("bridge_general", "max_all_targets", 3) or 0
+                    "max_all_targets": as_int(
+                        self._cfg("bridge_general", "max_all_targets", 3), 3
                     ),
-                    "user_cooldown_seconds": int(
-                        self._cfg("bridge_general", "user_cooldown_seconds", 0) or 0
+                    "user_cooldown_seconds": as_int(
+                        self._cfg("bridge_general", "user_cooldown_seconds", 0), 0
                     ),
-                    "max_concurrent_per_umo": int(
-                        self._cfg("bridge_general", "max_concurrent_per_umo", 3) or 0
+                    "max_concurrent_per_umo": as_int(
+                        self._cfg("bridge_general", "max_concurrent_per_umo", 3), 3
                     ),
-                    "dedup_window_seconds": int(
-                        self._cfg("bridge_general", "dedup_window_seconds", 45) or 0
+                    "dedup_window_seconds": as_int(
+                        self._cfg("bridge_general", "dedup_window_seconds", 45), 45
                     ),
-                    "sync_push_to_context": bool(
-                        self._cfg("bridge_general", "sync_push_to_context", True)
+                    "sync_push_to_context": as_bool(
+                        self._cfg("bridge_general", "sync_push_to_context", True), True
                     ),
                     "sync_context_max_chars": clamp_sync_context_chars(
                         self._cfg("bridge_general", "sync_context_max_chars", 2000)
                     ),
                 },
                 "subagent": {
-                    "enable_subagent_tools": bool(
-                        self._cfg("subagent", "enable_subagent_tools", True)
+                    "enable_subagent_tools": as_bool(
+                        self._cfg("subagent", "enable_subagent_tools", True), True
                     ),
-                    "sync_timeout_seconds": int(
-                        self._cfg("subagent", "sync_timeout_seconds", 90) or 90
+                    "sync_timeout_seconds": as_int(
+                        self._cfg("subagent", "sync_timeout_seconds", 90), 90
                     ),
                     "routing_hint": str(
                         self._cfg("subagent", "routing_hint", "") or ""
                     ),
                     "async_delivery_mode": default_delivery_mode(self._cfg),
-                    "relay_fallback_to_direct": bool(
-                        self._cfg("subagent", "relay_fallback_to_direct", True)
+                    "relay_fallback_to_direct": as_bool(
+                        self._cfg("subagent", "relay_fallback_to_direct", True), True
                     ),
                     "relay_max_chars": clamp_relay_max_chars(
                         self._cfg("subagent", "relay_max_chars", 4000)
@@ -464,23 +466,23 @@ class BridgeDashboardService:
                     "batch_window_seconds": clamp_int(
                         self._cfg("batcher", "batch_window_seconds", 12), 12, 3, 60
                     ),
-                    "quiet_hours_enabled": bool(
-                        self._cfg("batcher", "quiet_hours_enabled", False)
+                    "quiet_hours_enabled": as_bool(
+                        self._cfg("batcher", "quiet_hours_enabled", False), False
                     ),
                     "quiet_hours_range": str(
                         self._cfg("batcher", "quiet_hours_range", "23:30-08:00")
                         or "23:30-08:00"
                     ),
-                    "quiet_hours_exempt_urgent": bool(
-                        self._cfg("batcher", "quiet_hours_exempt_urgent", True)
+                    "quiet_hours_exempt_urgent": as_bool(
+                        self._cfg("batcher", "quiet_hours_exempt_urgent", True), True
                     ),
                 },
                 "progress": {
-                    "enable_progress": bool(
-                        self._cfg("progress", "enable_progress", True)
+                    "enable_progress": as_bool(
+                        self._cfg("progress", "enable_progress", True), True
                     ),
-                    "progress_notify_enabled": bool(
-                        self._cfg("progress", "progress_notify_enabled", False)
+                    "progress_notify_enabled": as_bool(
+                        self._cfg("progress", "progress_notify_enabled", False), False
                     ),
                     "progress_notify_min_interval": clamp_int(
                         self._cfg("progress", "progress_notify_min_interval", 60),
@@ -493,12 +495,12 @@ class BridgeDashboardService:
                     ),
                 },
                 "inbound": {
-                    "enable_reference": bool(
-                        self._cfg("inbound", "enable_reference", True)
+                    "enable_reference": as_bool(
+                        self._cfg("inbound", "enable_reference", True), True
                     ),
-                    "enable_media": bool(self._cfg("inbound", "enable_media", True)),
-                    "enable_history": bool(
-                        self._cfg("inbound", "enable_history", True)
+                    "enable_media": as_bool(self._cfg("inbound", "enable_media", True), True),
+                    "enable_history": as_bool(
+                        self._cfg("inbound", "enable_history", True), True
                     ),
                     "max_history_messages": clamp_int(
                         self._cfg("inbound", "max_history_messages", 5), 5, 1, 20
@@ -529,12 +531,12 @@ class BridgeDashboardService:
         if "target_agent" in payload:
             general["target_agent"] = str(payload.get("target_agent") or "").strip()
         if "only_admin" in payload:
-            general["only_admin"] = bool(payload.get("only_admin"))
+            general["only_admin"] = as_bool(payload.get("only_admin"), False)
         if "forward_all" in payload:
-            general["forward_all"] = bool(payload.get("forward_all"))
+            general["forward_all"] = as_bool(payload.get("forward_all"), False)
         if "forward_group_require_at" in payload:
-            general["forward_group_require_at"] = bool(
-                payload.get("forward_group_require_at")
+            general["forward_group_require_at"] = as_bool(
+                payload.get("forward_group_require_at"), False
             )
         if "allowed_umos" in payload:
             general["allowed_umos"] = parse_str_list(payload.get("allowed_umos"))
@@ -550,8 +552,8 @@ class BridgeDashboardService:
             if "routing_hint" in payload:
                 sub["routing_hint"] = str(payload.get("routing_hint") or "").strip()
             if "enable_subagent_tools" in payload:
-                sub["enable_subagent_tools"] = bool(
-                    payload.get("enable_subagent_tools")
+                sub["enable_subagent_tools"] = as_bool(
+                    payload.get("enable_subagent_tools"), False
                 )
 
         _save_plugin_config(self.plugin.config)
@@ -580,7 +582,7 @@ class BridgeDashboardService:
                     0, min(600, int(bg["dedup_window_seconds"]))
                 )
             if "sync_push_to_context" in bg:
-                general["sync_push_to_context"] = bool(bg["sync_push_to_context"])
+                general["sync_push_to_context"] = as_bool(bg["sync_push_to_context"], False)
             if "sync_context_max_chars" in bg:
                 general["sync_context_max_chars"] = clamp_sync_context_chars(
                     bg["sync_context_max_chars"]
@@ -590,7 +592,7 @@ class BridgeDashboardService:
         if isinstance(sub_in, dict):
             sub = _ensure_group(self.plugin.config, "subagent")
             if "enable_subagent_tools" in sub_in:
-                sub["enable_subagent_tools"] = bool(sub_in["enable_subagent_tools"])
+                sub["enable_subagent_tools"] = as_bool(sub_in["enable_subagent_tools"], False)
             if "sync_timeout_seconds" in sub_in:
                 sub["sync_timeout_seconds"] = max(
                     10, min(120, int(sub_in["sync_timeout_seconds"]))
@@ -603,8 +605,8 @@ class BridgeDashboardService:
                     raise ValueError(f"不支持的回传方式：{mode}")
                 sub["async_delivery_mode"] = normalize_delivery_mode(mode, "relay")
             if "relay_fallback_to_direct" in sub_in:
-                sub["relay_fallback_to_direct"] = bool(
-                    sub_in["relay_fallback_to_direct"]
+                sub["relay_fallback_to_direct"] = as_bool(
+                    sub_in["relay_fallback_to_direct"], False
                 )
             if "relay_max_chars" in sub_in:
                 sub["relay_max_chars"] = clamp_relay_max_chars(
@@ -623,25 +625,25 @@ class BridgeDashboardService:
                     bat_in["batch_window_seconds"], 12, 3, 60
                 )
             if "quiet_hours_enabled" in bat_in:
-                bat["quiet_hours_enabled"] = bool(bat_in["quiet_hours_enabled"])
+                bat["quiet_hours_enabled"] = as_bool(bat_in["quiet_hours_enabled"], False)
             if "quiet_hours_range" in bat_in:
                 bat["quiet_hours_range"] = (
                     str(bat_in["quiet_hours_range"] or "23:30-08:00").strip()
                     or "23:30-08:00"
                 )
             if "quiet_hours_exempt_urgent" in bat_in:
-                bat["quiet_hours_exempt_urgent"] = bool(
-                    bat_in["quiet_hours_exempt_urgent"]
+                bat["quiet_hours_exempt_urgent"] = as_bool(
+                    bat_in["quiet_hours_exempt_urgent"], False
                 )
 
         prog_in = payload.get("progress")
         if isinstance(prog_in, dict):
             prog = _ensure_group(self.plugin.config, "progress")
             if "enable_progress" in prog_in:
-                prog["enable_progress"] = bool(prog_in["enable_progress"])
+                prog["enable_progress"] = as_bool(prog_in["enable_progress"], False)
             if "progress_notify_enabled" in prog_in:
-                prog["progress_notify_enabled"] = bool(
-                    prog_in["progress_notify_enabled"]
+                prog["progress_notify_enabled"] = as_bool(
+                    prog_in["progress_notify_enabled"], False
                 )
             if "progress_notify_min_interval" in prog_in:
                 prog["progress_notify_min_interval"] = clamp_int(
@@ -656,11 +658,11 @@ class BridgeDashboardService:
         if isinstance(inb_in, dict):
             inb = _ensure_group(self.plugin.config, "inbound")
             if "enable_reference" in inb_in:
-                inb["enable_reference"] = bool(inb_in["enable_reference"])
+                inb["enable_reference"] = as_bool(inb_in["enable_reference"], False)
             if "enable_media" in inb_in:
-                inb["enable_media"] = bool(inb_in["enable_media"])
+                inb["enable_media"] = as_bool(inb_in["enable_media"], False)
             if "enable_history" in inb_in:
-                inb["enable_history"] = bool(inb_in["enable_history"])
+                inb["enable_history"] = as_bool(inb_in["enable_history"], False)
             if "max_history_messages" in inb_in:
                 inb["max_history_messages"] = clamp_int(
                     inb_in["max_history_messages"], 5, 1, 20
@@ -687,7 +689,17 @@ class BridgeDashboardService:
         if not aid:
             raise ValueError("agent_id 不能为空")
         started = time.perf_counter()
-        pending = await self.plugin.client.get_pending(aid)
+        client = self.plugin.client
+        checked = getattr(client, "get_pending_checked", None)
+        if callable(checked):
+            reachable, pending = await checked(aid)
+        else:
+            # 兼容旧客户端：连不上会抛异常，{} 只能当“探测失败”
+            try:
+                pending = await client.get_pending(aid)
+                reachable = isinstance(pending, dict) and bool(pending)
+            except Exception:  # noqa: BLE001
+                reachable, pending = False, {}
         latency_ms = int((time.perf_counter() - started) * 1000)
         prompts = pending.get("prompts") if isinstance(pending, dict) else []
         approvals = pending.get("approvals") if isinstance(pending, dict) else []
@@ -697,12 +709,18 @@ class BridgeDashboardService:
             + (len(approvals) if isinstance(approvals, list) else 0)
             + (len(takeovers) if isinstance(takeovers, list) else 0)
         )
+        if not reachable:
+            summary = "探测失败：连不上本机 OpenBot 或该助手不存在"
+        elif pending_count:
+            summary = pending_summary(pending)
+        else:
+            summary = "空闲可用"
         return {
             "agent_id": aid,
-            "reachable": True,
+            "reachable": reachable,
             "latency_ms": latency_ms,
             "pending_count": pending_count,
-            "pending_summary": pending_summary(pending) if pending_count else "空闲可用",
+            "pending_summary": summary,
         }
 
     async def cancel_task(self, task_id: str) -> dict[str, Any]:
